@@ -73,24 +73,19 @@ export default async function ContingentOverviewPage() {
 
   return (
     <div className="space-y-6">
-      {/* Event Banner */}
-      <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900 to-red-950 text-white p-6 sm:p-7 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">
-              {event.activeBatchName}
-            </span>
-            <h1 className="text-2xl font-extrabold mt-2">{event.name}</h1>
-            <p className="text-xs text-slate-300 mt-1">
-              {event.location} • Pelaksanaan: {event.eventDateLabel}
-            </p>
-          </div>
-          <div className="text-right text-xs text-slate-300">
-            <div>Manajer: {contingent.managerName}</div>
-            <div>WA: {contingent.managerWhatsapp}</div>
-          </div>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="overline">RINGKASAN KONTINGEN</p>
+          <h1 className="mt-1">{event.name}</h1>
+          <p className="muted mt-2 text-sm">
+            {event.location} · {event.eventDateLabel} · {event.activeBatchName}
+          </p>
         </div>
-      </div>
+        <div className="muted text-sm">
+          <p>Manajer: {contingent.managerName}</p>
+          <p>WA: {contingent.managerWhatsapp}</p>
+        </div>
+      </header>
 
       {/* Lock Screen when NOT UNLOCKED */}
       {contingent.status !== "UNLOCKED" ? (
@@ -109,8 +104,7 @@ export default async function ContingentOverviewPage() {
                 Sesuai prosedur kejuaraan, silakan selesaikan dan unggah bukti
                 pembayaran pendaftaran kontingen di bawah ini. Setelah panitia
                 memvalidasi pembayaran Anda, menu{" "}
-                <strong>Data Atlet & Berkas</strong> serta{" "}
-                <strong>Daftar Kelas</strong> akan terbuka otomatis.
+                <strong>Atlet</strong> dan <strong>Kelas</strong> akan terbuka otomatis.
               </p>
             </div>
           </div>
@@ -180,11 +174,11 @@ export default async function ContingentOverviewPage() {
           <div className="grid sm:grid-cols-2 gap-4">
             <Link
               href="/dashboard/athletes"
-              className="group bg-white rounded-2xl border border-slate-200 p-5 hover:border-red-500 transition flex items-center justify-between"
+              className="panel metric !flex items-center justify-between gap-3"
             >
               <div>
                 <h3 className="font-bold text-slate-900">
-                  1. Kelola Data Atlet & Upload Berkas
+                  Kelola atlet
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
                   Tambahkan atlet, Pas Foto, Akta/KK, dan Sertifikat Sabuk.
@@ -195,11 +189,11 @@ export default async function ContingentOverviewPage() {
 
             <Link
               href="/dashboard/entries"
-              className="group bg-white rounded-2xl border border-slate-200 p-5 hover:border-red-500 transition flex items-center justify-between"
+              className="panel metric !flex items-center justify-between gap-3"
             >
               <div>
                 <h3 className="font-bold text-slate-900">
-                  2. Pilih Kelas Pertandingan & Checkout
+                  Pilih kelas
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
                   Cari cepat Kyorugi, Poomsae Recognized, & Freestyle.

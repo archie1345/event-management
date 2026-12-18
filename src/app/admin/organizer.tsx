@@ -1,29 +1,34 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   Bell,
   ChevronDown,
-  ClipboardList,
-  FileBarChart,
   Globe2,
   LayoutDashboard,
+  Lock,
   LogOut,
   Medal,
   Menu,
   Moon,
   PanelLeft,
+  Receipt,
   Scale,
   Search,
   Settings,
   Sun,
   Users,
   CalendarDays,
+  Trophy,
   X,
 } from "lucide-react";
 import { logoutAction } from "@/actions/auth-actions";
+import type { UserRole } from "@/lib/auth";
+
+type NavLink = readonly [string, string, string];
+type NavGroup = readonly [typeof Users, string, string, string, readonly NavLink[]];
 
 export type EventOption = {
   id: string;
@@ -38,11 +43,13 @@ export function Organizer({
   events,
   name,
   role,
+  contingent,
   children,
 }: {
   events: EventOption[];
   name: string;
-  role: string;
+  role: UserRole;
+  contingent?: { name: string; location?: string; status?: string };
   children: React.ReactNode;
 }) {
   const params = useSearchParams(),
@@ -56,6 +63,17 @@ export function Organizer({
     [dark, setDark] = useState(false),
     [english, setEnglish] = useState(false),
     [now, setNow] = useState(0);
+  const mobileButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const profileButton = useRef<HTMLButtonElement>(null);
+  const alertsButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (mobile) closeButton.current?.focus();
+  }, [mobile]);
+  const closeNavigation = () => {
+    setMobile(false);
+    mobileButton.current?.focus();
+  };
   useEffect(() => {
     setDark(localStorage.theme === "dark");
     setEnglish(localStorage.navLang === "en");
@@ -68,110 +86,63 @@ export function Organizer({
     setMenu("");
     setMobile(false);
   }, [params, path]);
-  const su = role === "SUPER_ADMIN",
-    manager = role !== "PANITIA";
+  const team = role === "KONTINGEN",
+    su = role === "SUPER_ADMIN",
+    manager = su || role === "ADMIN";
   const t = (a: string, b: string) => (english ? b : a);
   const href = (route: string) =>
-    route + (route.includes("?") ? "&" : "?") + "event=" + id;
-  const groups = [
-    [LayoutDashboard, "Dasbor", "Dashboard", "/admin", []],
-    [
-      CalendarDays,
-      "Data event",
-      "Event data",
-      manager ? "/admin/setup" : "/admin?view=teams",
-      manager ? [["Event & kelas", "Events & classes", "/admin/setup"]] : [],
-    ],
-    [
-      ClipboardList,
-      "Pendaftaran",
-      "Registration",
-      "/admin/payments",
-      [
-        ["Kontingen", "Teams", "/admin?view=teams"],
-        ["Pembayaran", "Payments", "/admin/payments"],
-      ],
-    ],
-    [
-      Users,
-      "Atlet & staf",
-      "Athletes & staff",
-      "/admin/athletes",
-      [
-        ["Atlet", "Athletes", "/admin/athletes"],
-        ["Mutasi", "Transfers", "/admin/live?tab=transfer"],
-        ...(manager
-          ? [
-              [
-                "Pelatih & ofisial",
-                "Coaches & officials",
-                "/admin/live?tab=official",
-              ],
-            ]
-          : []),
-      ],
-    ],
-    [
-      Scale,
-      "Timbang badan",
-      "Weigh-in",
-      "/admin/weigh-in",
-      [
-        ["Meja timbang", "Record weights", "/admin/weigh-in"],
-        ["Impor & jadwal", "Import & schedule", "/admin/live?tab=weigh"],
-      ],
-    ],
-    [
-      Activity,
-      "Pertandingan",
-      "Matches",
-      "/admin/live?tab=match",
-      [
-        ["Partai", "Matches", "/admin/live?tab=match"],
-        ["Layar arena", "Arena display", "/admin/live?tab=arena"],
-      ],
-    ],
-    [
-      Medal,
-      "Hasil",
-      "Results",
-      "/admin/live?tab=report",
-      [
-        ["Klasemen", "Standings", "/admin/live?tab=report"],
-        ["Sertifikat", "Certificates", "/admin/live?tab=certificate"],
-      ],
-    ],
-    [
-      FileBarChart,
-      "Laporan",
-      "Reports",
-      "/admin/live?tab=report&filter=wins",
-      manager
-        ? [
-            ["Rekap", "Summary", "/admin/live?tab=report&filter=wins"],
-            ["Riwayat audit", "Audit history", "/admin/live?tab=history"],
-          ]
-        : [],
-    ],
-    [
-      Settings,
-      "Pengaturan",
-      "Settings",
-      "/admin?view=settings",
-      [
-        ["Preferensi", "Preferences", "/admin?view=settings"],
-        ...(su ? [["Pengguna", "Users", "/admin/users"]] : []),
-      ],
-    ],
-  ] as const;
+    team || !id ? route : route + (route.includes("?") ? "&" : "?") + "event=" + id;
+  const home = team ? "/dashboard" : "/admin";
+  const managementLinks: NavLink[] = manager ? [
+    ["Pengaturan event", "Event settings", "/admin/setup"],
+    ["Pelatih & ofisial", "Coaches & officials", "/admin/live?tab=official"],
+    ["Riwayat audit", "Audit history", "/admin/live?tab=history"],
+  ] : [];
+  const userLinks: NavLink[] = su ? [["Pengguna", "Users", "/admin/users"]] : [];
+  const groups: readonly NavGroup[] = team
+    ? [
+        [LayoutDashboard, "Ringkasan", "Overview", home, []],
+        [Users, "Atlet", "Athletes", "/dashboard/athletes", []],
+        [Trophy, "Kelas", "Classes", "/dashboard/entries", []],
+        [Receipt, "Pembayaran", "Payments", "/dashboard/invoices", []],
+        [Activity, "Mutasi atlet", "Athlete transfers", "/admin/live?tab=transfer", []],
+      ]
+    : [
+        [LayoutDashboard, "Ringkasan", "Overview", home, []],
+        [Users, "Atlet", "Athletes", "/admin/athletes", []],
+        [Receipt, "Pembayaran", "Payments", "/admin/payments", []],
+        ...(manager ? [[Trophy, "Kelas", "Classes", "/admin/classes", []] as const] : []),
+        [CalendarDays, "Jadwal Tanding", "Match Schedule", "/admin/schedule", []],
+        [Scale, "Timbang badan", "Weigh-in", "/admin/weigh-in", [
+          ["Meja timbang", "Record weights", "/admin/weigh-in"],
+          ["Impor jadwal timbang", "Import weigh-ins", "/admin/live?tab=weigh"],
+          ...(manager
+            ? [["Jadwal timbang per kelas", "Class weigh-in schedule", "/admin/weigh-in/schedule"] as const]
+            : []),
+        ]],
+        [Medal, "Hasil", "Results", "/admin/live?tab=report", [
+          ["Catat hasil", "Record scores", "/admin/live?tab=match"],
+          ["Klasemen", "Standings", "/admin/live?tab=report"],
+          ["Layar arena", "Arena display", "/admin/live?tab=arena"],
+          ["Sertifikat", "Certificates", "/admin/live?tab=certificate"],
+          ["Laporan kemenangan", "Win report", "/admin/live?tab=report&filter=wins"],
+        ]],
+        [Settings, "Lainnya", "More", "/admin?view=settings", [
+          ["Kontingen", "Teams", "/admin?view=teams"],
+          ["Mutasi atlet", "Athlete transfers", "/admin/live?tab=transfer"],
+          ...managementLinks,
+          ...userLinks,
+          ["Preferensi", "Preferences", "/admin?view=settings"],
+        ]],
+      ];
+  const tab = params.get("tab");
+  const view = params.get("view");
   const current =
     path +
-    (params.get("tab")
-      ? "?tab=" +
-        params.get("tab") +
-        (params.get("filter") === "wins" ? "&filter=wins" : "")
-      : params.get("view")
-        ? "?view=" + params.get("view")
+    (path === "/admin/live"
+      ? `?tab=${team ? "transfer" : tab || "match"}${tab === "report" && params.get("filter") === "wins" ? "&filter=wins" : ""}`
+      : (path === "/admin" || path === "/admin/setup") && view
+        ? `?view=${view}`
         : "");
   const toggle = (v: string) => setMenu(menu === v ? "" : v);
   const language = () => {
@@ -198,7 +169,7 @@ export function Organizer({
     : t("Kunci otomatis", "Auto-lock");
   const alertCount =
     Number(event?.payments || 0) + Number(event?.documents || 0);
-  const search = (
+  const search = !team && event && (
     <form action="/admin" role="search" className="global-search">
       <Search />
       <input type="hidden" name="event" value={id} />
@@ -224,8 +195,11 @@ export function Organizer({
       }
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          setMobile(false);
-          setMenu("");
+          if (mobile) closeNavigation();
+          if (menu) {
+            (menu === "alerts" ? alertsButton : profileButton).current?.focus();
+            setMenu("");
+          }
         }
       }}
     >
@@ -236,39 +210,64 @@ export function Organizer({
         <button
           className="shade"
           aria-label="Tutup menu"
-          onClick={() => setMobile(false)}
+          tabIndex={-1}
+          onClick={closeNavigation}
         />
       )}
-      <aside aria-label="Navigasi utama">
+      <aside id="workspace-navigation" aria-label="Navigasi utama">
         <div className="brand">
-          <span>TI</span>
-          <b>Jawa Timur</b>
+          <span aria-hidden="true">TKD</span>
+          <b>TKD Arena</b>
           <button
             aria-label="Tutup navigasi"
             className="mobile-only"
-            onClick={() => setMobile(false)}
+            ref={closeButton}
+            onClick={closeNavigation}
           >
             <X />
           </button>
         </div>
-        <label className="picker">
-          <span>{t("EVENT AKTIF", "ACTIVE EVENT")}</span>
-          <select
-            value={id}
-            title={event?.name}
-            onChange={(e) => router.push("/admin?event=" + e.target.value)}
-          >
-            {events.map((e) => (
-              <option value={e.id} key={e.id}>
-                {e.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <nav>
+        {team ? (
+          <div className="picker">
+            <span>{t("KONTINGEN", "TEAM")}</span>
+            <p className="mt-1 break-words font-semibold">{contingent?.name || name}</p>
+            {contingent?.location && <p className="muted text-sm">{contingent.location}</p>}
+          </div>
+        ) : event && (
+          <label className="picker">
+            <span>{t("EVENT AKTIF", "ACTIVE EVENT")}</span>
+            <select
+              value={id}
+              title={event.name}
+              onChange={(e) => {
+                const next = new URLSearchParams({ event: e.target.value });
+                for (const key of ["tab", "view"]) {
+                  const value = params.get(key);
+                  if (value) next.set(key, value);
+                }
+                router.push(`${path.startsWith("/admin/athletes/") ? "/admin/athletes" : path}?${next}`);
+              }}
+            >
+              {events.map((e) => <option value={e.id} key={e.id}>{e.name}</option>)}
+            </select>
+          </label>
+        )}
+        <nav aria-label={t("Menu ruang kerja", "Workspace menu")}>
           {groups.map(([Icon, indo, en, route, items]) => {
             const title = t(indo, en),
-              active = current === route || items.some((x) => x[2] === current);
+              active = current === route || items.some((x) => x[2] === current) ||
+                (route === "/admin/athletes" && path.startsWith("/admin/athletes/"));
+            if (team && contingent?.status && contingent.status !== "UNLOCKED" &&
+                (route === "/dashboard/athletes" || route === "/dashboard/entries")) {
+              return (
+                <div className="nav-locked" key={route} aria-disabled="true" title={title}>
+                  <Icon aria-hidden="true" />
+                  <span>{title}</span>
+                  <Lock aria-hidden="true" className="nav-lock-icon" />
+                  <span className="sr-only">{t("Terkunci", "Locked")}</span>
+                </div>
+              );
+            }
             const link = (
               <Link
                 key={route}
@@ -329,35 +328,32 @@ export function Organizer({
           className="mobile-only"
           aria-label="Navigasi"
           aria-expanded={mobile}
+          aria-controls="workspace-navigation"
+          ref={mobileButton}
           onClick={() => setMobile(!mobile)}
         >
           <Menu />
         </button>
-        <strong title={event?.name}>{event?.name || "Penyelenggara"}</strong>
+        <strong title={event?.name ?? contingent?.name}>
+          {event?.name || contingent?.name || (team ? "Kontingen" : "Penyelenggara")}
+        </strong>
         {search}
-        <button
-          aria-label="Notifikasi"
-          aria-expanded={menu === "alerts"}
-          onClick={() => toggle("alerts")}
-        >
-          <Bell />
-          {alertCount > 0 && <i />}
-        </button>
-        <button aria-label="Tema" title="Tema" onClick={theme}>
-          {dark ? <Sun /> : <Moon />}
-        </button>
-        <button
-          aria-label="Bahasa navigasi"
-          title="Bahasa navigasi"
-          onClick={language}
-        >
-          <Globe2 />
-          {english ? "EN" : "ID"}
-        </button>
+        {!team && event && (
+          <button
+            aria-label="Notifikasi"
+            aria-expanded={menu === "alerts"}
+            ref={alertsButton}
+            onClick={() => toggle("alerts")}
+          >
+            <Bell />
+            {alertCount > 0 && <i />}
+          </button>
+        )}
         <button
           className="profile"
           aria-label="Profil"
           aria-expanded={menu === "profile"}
+          ref={profileButton}
           onClick={() => toggle("profile")}
         >
           {name.slice(0, 1)}
@@ -382,7 +378,13 @@ export function Organizer({
             ) : (
               <>
                 <b>{name}</b>
-                <p>{role}</p>
+                <p>{{ SUPER_ADMIN: "Super Admin", ADMIN: "Admin", PANITIA: "Panitia", KONTINGEN: "Kontingen" }[role]}</p>
+                <button onClick={theme}>
+                  {dark ? <Sun /> : <Moon />} {t("Tema", "Theme")} · {dark ? t("Gelap", "Dark") : t("Terang", "Light")}
+                </button>
+                <button onClick={language}>
+                  <Globe2 /> {t("Bahasa navigasi", "Navigation language")} · {english ? "EN" : "ID"}
+                </button>
                 <form action={logoutAction}>
                   <button>
                     <LogOut /> {t("Keluar", "Sign out")}
@@ -393,7 +395,7 @@ export function Organizer({
           </div>
         )}
       </header>
-      <main id="content" onClick={() => setMenu("")}>
+      <main id="content" tabIndex={-1} onClick={() => setMenu("")}>
         <div className="mobile-only">{search}</div>
         {event && (
           <div
@@ -422,7 +424,7 @@ export function Organizer({
         {params.get("view") === "settings" && path === "/admin" ? (
           <section className="panel">
             <h1>Preferensi</h1>
-            <div className="flex gap-4 mt-4">
+            <div className="flex flex-wrap gap-4 mt-4">
               <button className="primary" onClick={theme}>
                 Tema · {dark ? "Gelap" : "Terang"}
               </button>

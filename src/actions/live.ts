@@ -32,6 +32,12 @@ export async function operate(form: FormData) {
     reason = get("reason"),
     id = get("id");
   const params = new URLSearchParams({ event, tab: get("tab") });
+  const schedulePage = get("workspace") === "schedule" && get("tab") === "match";
+  if (schedulePage && action === "reschedule") {
+    params.set("q", get("returnQ"));
+    params.set("filter", get("returnArena"));
+    params.set("page", get("returnPage"));
+  }
   try {
     await change(user, form, async (tx) => {
       const query = async <T extends Record<string, unknown>>(
@@ -223,6 +229,40 @@ export async function operate(form: FormData) {
         }
         return;
       }
+      if (action === "reschedule") {
+        requireRole("match");
+        check(canAmend(e.locked, user.role, reason), "Event terkunci.");
+        const scheduled = get("scheduled"), arena = get("arena");
+        check(arena && e.final_day && validDay(scheduled.slice(0, 10)) &&
+          /^\d{4}-\d\d-\d\dT([01]\d|2[0-3]):[0-5]\d$/.test(scheduled),
+          "Periksa arena, waktu, dan hari terakhir event.");
+        const [current] = await query<{ valid: boolean }>(sql`
+          select ${scheduled}::timestamp::date <= final_day valid from events where id=${event}
+        `);
+        check(current?.valid, "Jadwal melewati hari terakhir event.");
+        const [match] = await query(sql`
+          select id,blue_entry_id,red_entry_id from matches
+          where event_id=${event} and id=${id} and xmin::text=${get("version")}
+            and winner_corner is null and not published for update
+        `);
+        check(match, "Partai berubah atau sudah memiliki hasil. Muat ulang.");
+        const [conflict] = await query(sql`
+          select g.id from matches g join matches m on m.id=${id}
+          where g.event_id=${event} and g.id<>m.id and (
+            (g.scheduled=${scheduled} and (lower(g.arena)=lower(${arena}) or exists (
+              select 1 from competition_entry_athletes x join competition_entry_athletes y on y.athlete_id=x.athlete_id
+              where x.entry_id in (m.blue_entry_id,m.red_entry_id)
+                and y.entry_id in (g.blue_entry_id,g.red_entry_id)
+            )))
+            or (lower(g.arena)=lower(${arena}) and g.match_number=m.match_number)
+            or (g.id in (m.blue_from,m.red_from) and g.scheduled>=${scheduled})
+            or (m.id in (g.blue_from,g.red_from) and g.scheduled<=${scheduled})
+          ) limit 1
+        `);
+        check(!conflict, "Jadwal bentrok dengan arena, atlet, nomor partai, atau urutan babak.");
+        await tx.execute(sql`update matches set arena=${arena},scheduled=${scheduled} where id=${id}`);
+        return;
+      }
       if (action === "correct") {
         requireRole("weigh");
         check(
@@ -403,6 +443,8 @@ export async function operate(form: FormData) {
     });
     if (!params.has("draft")) params.set("ok", "1");
     revalidatePath("/admin/live");
+    revalidatePath("/admin/schedule");
+    revalidatePath("/admin");
     revalidatePath("/admin/weigh-in");
   } catch (err) {
     const message =
@@ -411,7 +453,7 @@ export async function operate(form: FormData) {
         : "Konflik data. Periksa duplikat dan muat ulang.";
     params.set("error", message.slice(0, 240));
   }
-  redirect("/admin/live?" + params);
+  redirect((schedulePage ? "/admin/schedule?" : "/admin/live?") + params);
 }
 
 export async function authorizePrint(event: string, report: string) {

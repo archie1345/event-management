@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireSession } from "@/lib/auth";
+import { ContingentWorkspace } from "@/components/contingent-workspace";
 import { Organizer, type EventOption } from "./organizer";
 import "./organizer.css";
 
@@ -11,7 +12,7 @@ export default async function AdminLayout({
 }) {
   const staff = await requireSession();
   if (staff.role === "KONTINGEN")
-    return <main className="mx-auto max-w-5xl p-6">{children}</main>;
+    return <ContingentWorkspace session={staff}>{children}</ContingentWorkspace>;
   const events = (
     await db.execute<EventOption>(sql`select id,name,zone,
  to_char(tournament.deadline(events) at time zone zone,'DD Mon YYYY · HH24:MI') deadline,

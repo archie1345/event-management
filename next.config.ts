@@ -1,10 +1,18 @@
 import type { NextConfig } from "next";
 
-module.exports = {
-  allowedDevOrigins: ['local-origin.dev', '*.local-origin.dev', '127.0.0.1:3000', 'localhost:3000', 'localhost:3001', 'localhost:3002', 'localhost:3003', 'localhost:3004', 'localhost:3005', 'localhost:3006', 'localhost:3007', 'localhost:3008', 'localhost:3009'],
-}
+const previewUrl = process.env.FIGMA ? process.env.FIGMA_PUBLIC_URL : undefined;
+const previewHost = previewUrl && URL.canParse(previewUrl)
+  ? new URL(previewUrl).hostname
+  : undefined;
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: [
+    "local-origin.dev",
+    "*.local-origin.dev",
+    "127.0.0.1:3000",
+    ...Array.from({ length: 10 }, (_, i) => `localhost:${3000 + i}`),
+    ...(previewHost ? [previewHost] : []),
+  ],
   serverExternalPackages: ["pdfjs-dist", "@napi-rs/canvas"],
   outputFileTracingIncludes: {
     "/admin/live": [
