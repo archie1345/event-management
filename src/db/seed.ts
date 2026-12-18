@@ -7,6 +7,7 @@ import {
   events,
   users,
 } from "./index";
+import { ensureBucketExists } from "../lib/storage";
 
 type NewClassSeed = Omit<
   typeof competitionClasses.$inferInsert,
@@ -272,6 +273,13 @@ function buildPoomsaeClasses(): NewClassSeed[] {
 
 async function seed() {
   console.log("Seeding Taekwondo Event Management database...");
+
+  try {
+    await ensureBucketExists();
+    console.log("S3/MinIO bucket siap.");
+  } catch (err) {
+    console.warn("Skip S3 bucket init (pastikan container S3 aktif saat upload):", err instanceof Error ? err.message : err);
+  }
 
   // 1. Upsert Active Event
   let [event] = await db

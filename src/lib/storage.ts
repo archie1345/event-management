@@ -1,5 +1,7 @@
 import {
+  CreateBucketCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -26,6 +28,19 @@ const s3 = new S3Client({
 
 const BUCKET = process.env.S3_BUCKET ?? "tkd-uploads";
 
+let bucketVerified = false;
+
+export async function ensureBucketExists(): Promise<void> {
+  if (bucketVerified) return;
+  try {
+    await s3.send(new HeadBucketCommand({ Bucket: BUCKET }));
+    bucketVerified = true;
+  } catch {
+    await s3.send(new CreateBucketCommand({ Bucket: BUCKET }));
+    bucketVerified = true;
+  }
+}
+
 export async function uploadFileToMinio(
   file: File,
   keyPrefix: string
@@ -41,6 +56,8 @@ export async function uploadFileToMinio(
   if (!ext) {
     throw new Error("Format file harus JPG, PNG, WEBP, atau PDF.");
   }
+
+  await ensureBucketExists();
 
   const key = `${keyPrefix}/${Date.now()}-${randomUUID()}.${ext}`;
   const buffer = Buffer.from(await file.arrayBuffer());
