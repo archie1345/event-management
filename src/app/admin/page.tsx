@@ -97,6 +97,10 @@ export default async function AdminOverviewPage() {
         </div>
       </div>
 
+      {staff.role === "SUPER_ADMIN" && <div className="grid sm:grid-cols-2 gap-4">
+        <Link href="/admin/setup" className="bg-white rounded-2xl border border-slate-200 p-5 hover:border-blue-600 transition"><h3 className="font-bold text-slate-900 text-sm">Event, Kelas & Jadwal</h3><p className="text-xs text-slate-500 mt-1">Buat event, atur biaya, kelas, dan jadwal timbang.</p></Link>
+        <Link href="/admin/users" className="bg-white rounded-2xl border border-slate-200 p-5 hover:border-blue-600 transition"><h3 className="font-bold text-slate-900 text-sm">Pengguna</h3><p className="text-xs text-slate-500 mt-1">Tambah akun, ubah peran, atau reset password.</p></Link>
+      </div>}
       <div className="grid sm:grid-cols-3 gap-4">
         <Link
           href="/admin/payments"

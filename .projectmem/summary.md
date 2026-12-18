@@ -9,7 +9,7 @@ Sistem pendaftaran kontingen, verifikasi berkas atlet, pencarian kelas instan (*
 - [DONE] #legacy_a64e Legacy issue: fix: use chainguard minio image and auto-create S3 bucket via SDK -> fix: use chainguard minio image and auto-create S3 bucket via SDK (fixed)
 
 ## Decisions
-- No decisions logged yet.
+- Restrict event setup, class scheduling, and user management to SUPER_ADMIN in admin UI and server actions. [src/actions/setup-actions.ts]
 
 ## Notes
 - feat: scaffold taekwondo event management portal (fase 1 + docker)
