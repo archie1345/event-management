@@ -92,6 +92,10 @@ export default async function AdminLayout({
                 Timbang Badan Otomatis
               </Link>
             )}
+            {staff.role === "SUPER_ADMIN" && <>
+              <Link href="/admin/setup" className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap">Event & Kelas</Link>
+              <Link href="/admin/users" className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap">Pengguna</Link>
+            </>}
           </nav>
         </div>
       </header>
