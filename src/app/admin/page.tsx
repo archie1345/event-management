@@ -124,7 +124,7 @@ export default async function Overview(props: Params) {
   return (
     <div className="space-y-6">
       <div>
-        <p className="overline">DASBOR PENYELENGGARA</p>
+        <p className="overline">RINGKASAN PENYELENGGARA</p>
         <h1 className="mt-1">{event.name}</h1>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -161,7 +161,7 @@ export default async function Overview(props: Params) {
           <div className="flex justify-between gap-3 mb-4">
             <h2 className="font-bold text-lg">Antrean pertandingan</h2>
             <Link className="accent" href={link("/admin/live?tab=match")}>
-              Semua partai
+              Jadwal Tanding
             </Link>
           </div>
           {upcoming.length ? (

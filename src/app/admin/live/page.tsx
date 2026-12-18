@@ -27,7 +27,7 @@ const confirmBox = (
   </label>
 );
 const labels: Record<string, string> = {
-  match: "Pertandingan",
+  match: "Jadwal Tanding",
   weigh: "Impor & jadwal timbang",
   transfer: "Mutasi",
   official: "Pelatih & ofisial",
@@ -134,8 +134,10 @@ export default async function Live({
         ) : (
           edit && (
             <>
-              <section>
-                <h2>Impor {kind === "match" ? "bagan" : "data timbang"}</h2>
+              <details className="panel" open={kind === "weigh" || !!p.error}>
+                <summary className="min-h-11 py-2">
+                  {kind === "match" ? "Tambah atau impor jadwal tanding" : "Impor data timbang"}
+                </summary>
                 <small>
                   CSV, TSV, XLSX (lembar pertama), DOCX (satu tabel) · 2 MB ·
                   1.000 baris. Gunakan teks untuk tanggal dan jam.{" "}
@@ -254,7 +256,7 @@ export default async function Live({
                     <button>Pratinjau</button>
                   </form>
                 </details>
-              </section>
+              </details>
               {p.draft && !draft && (
                 <p role="alert">
                   Draf kedaluwarsa atau sudah disimpan. Unggah ulang bila perlu.
@@ -459,6 +461,11 @@ export default async function Live({
               )}
             </>
           )
+        )}
+        {tab === "match" && data.length === 0 && (
+          <p className="panel muted">
+            {q || p.filter ? "Tidak ada pertandingan yang sesuai dengan filter." : "Belum ada jadwal tanding untuk event ini."}
+          </p>
         )}
         {paginate(data).map((g) =>
           kind === "weigh" ? (
@@ -820,8 +827,8 @@ export default async function Live({
         )}
         {team && (
           <>
-            <Link href="/dashboard">Dasbor</Link>
             <form>
+              {hidden("tab", "transfer")}
               <select aria-label="Event" name="event" defaultValue={e.id}>
                 {events.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -834,6 +841,7 @@ export default async function Live({
           </>
         )}
       </div>
+      {tab === "match" && <p className="muted">Lihat waktu, arena, dan partai pertandingan.</p>}
       {p.error && (
         <p className="text-red-800" role="alert">
           {p.error}

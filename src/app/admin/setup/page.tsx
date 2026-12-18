@@ -35,10 +35,10 @@ export default async function AdminSetupPage({
   searchParams: Params["searchParams"];
 }) {
   const staff = await requireStaffSession(["SUPER_ADMIN", "ADMIN"]);
-  const selected = (await searchParams).event;
-  const { filters, pager, like, status, offset } = await listing({
-    searchParams,
-  });
+  const params = await searchParams;
+  const classView = params.view === "classes";
+  const classList = classView ? await listing({ searchParams }) : null;
+  const selected = classList?.event?.id ?? params.event;
   const allEvents = await db
     .select({
       event: events,
@@ -50,7 +50,7 @@ export default async function AdminSetupPage({
     ? allEvents.find((x) => x.event.id === selected)
     : allEvents[0];
   const event = current?.event;
-  const classes = event
+  const classes = event && classList
     ? await db
         .select({
           item: competitionClasses,
@@ -58,10 +58,10 @@ export default async function AdminSetupPage({
         })
         .from(competitionClasses)
         .where(
-          sql`event_id=${event.id} and concat_ws(' ',code,search_label) ilike ${like} and (${!status} or is_active=${status === "AKTIF"})`,
+          sql`event_id=${event.id} and concat_ws(' ',code,search_label) ilike ${classList.like} and (${!classList.status} or is_active=${classList.status === "AKTIF"})`,
         )
         .limit(21)
-        .offset(offset)
+        .offset(classList.offset)
         .orderBy(competitionClasses.code)
     : [];
   const reason = current?.locked ? (
@@ -81,23 +81,23 @@ export default async function AdminSetupPage({
     </label>
   );
   return (
-    <div className="space-y-8">
-      <h1 className="text-2xl font-bold">
-        Pengaturan event, kelas, dan jadwal
-      </h1>
-      <nav className="flex gap-4 flex-wrap text-blue-700">
-        {allEvents.map(({ event: e }) => (
-          <Link key={e.id} href={"?event=" + e.id}>
-            {e.name}
-          </Link>
-        ))}
-        <Link href="?event=new">+ Tambah event</Link>
-      </nav>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1>{classView ? "Kelas" : "Pengaturan Event"}</h1>
+          <p className="muted mt-2">
+            {classView ? "Kelola kategori, biaya, dan status kelas untuk event ini." : "Kelola informasi, pendaftaran, dan pembayaran event."}
+          </p>
+        </div>
+        {!classView && event && (
+          <Link className="primary min-h-11" href="?event=new">Tambah event</Link>
+        )}
+      </div>
       {current?.locked && staff.role !== "SUPER_ADMIN" && (
         <p>Event terkunci. Hanya Super Admin dapat melakukan perubahan.</p>
       )}
-      <fieldset className="space-y-8 disabled:opacity-70">
-        <section className="rounded-2xl border bg-white p-6">
+      <div className="space-y-6">
+        {!classView && <section className="panel">
           <h2 className="mb-4 text-lg font-bold">
             {event ? event.name : "Tambah event"}
           </h2>
@@ -196,10 +196,15 @@ export default async function AdminSetupPage({
               <button type="reset">Batal</button>
             </form>
           </fieldset>
-        </section>
-        {event && (!current?.locked || staff.role === "SUPER_ADMIN") && (
-          <details className="rounded-2xl border bg-white p-6">
-            <summary className="cursor-pointer font-bold">
+        </section>}
+        {classView && !event && (
+          <section className="panel">
+            Belum ada event. <Link className="accent" href="/admin/setup?event=new">Tambah event</Link>
+          </section>
+        )}
+        {classView && event && (!current?.locked || staff.role === "SUPER_ADMIN") && (
+          <details className="panel">
+            <summary className="min-h-11 cursor-pointer py-2 font-bold">
               + Tambah kelas
             </summary>
             <form
@@ -234,10 +239,10 @@ export default async function AdminSetupPage({
             </form>
           </details>
         )}
-        <section className="rounded-2xl border bg-white p-6">
-          <h2 className="mb-4 text-lg font-bold">Kelas dan jadwal timbang</h2>
+        {event && classList && <section className="panel">
+          <h2 className="text-lg font-bold">Daftar kelas</h2>
           <div className="space-y-3">
-            {filters(["AKTIF", "NONAKTIF"])}
+            {classList.filters(["AKTIF", "NONAKTIF"], "classes")}
             {!classes.length && <p>Belum ada kelas yang sesuai.</p>}
             {classes.slice(0, 20).map(({ item, local }) => (
               <fieldset
@@ -246,13 +251,13 @@ export default async function AdminSetupPage({
               >
                 <form
                   action={saveClassAction}
-                  className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2 xl:grid-cols-[1fr_140px_220px_1fr_auto] md:items-end"
+                  className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-3"
                 >
                   <input type="hidden" name="id" value={item.id} />
                   {(!current?.locked || staff.role === "SUPER_ADMIN") && reason}
                   <div>
                     <div className="text-sm font-bold">{item.searchLabel}</div>
-                    <div className="text-xs text-slate-500">{item.code}</div>
+                    <div className="muted text-sm">{item.code}</div>
                   </div>
                   <label className="text-xs font-semibold">
                     Biaya (Rp)
@@ -266,7 +271,7 @@ export default async function AdminSetupPage({
                     />
                   </label>
                   <label className="text-xs font-semibold">
-                    Jadwal timbang
+                    Waktu timbang badan
                     <input
                       className={`${field} mt-1`}
                       name="weighInScheduleAt"
@@ -282,7 +287,7 @@ export default async function AdminSetupPage({
                       defaultValue={item.weighInSessionLabel ?? ""}
                     />
                   </label>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <label className="text-xs">
                       <input
                         name="isActive"
@@ -294,15 +299,15 @@ export default async function AdminSetupPage({
                     <button className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white">
                       Simpan
                     </button>
+                    <button className="min-h-11 px-2" type="reset">Batal</button>
                   </div>
-                  <button type="reset">Batal</button>
                 </form>
               </fieldset>
             ))}
           </div>
-        </section>
-      </fieldset>
-      {event && pager(classes.length)}
+          {classList.pager(classes.length)}
+        </section>}
+      </div>
     </div>
   );
 }

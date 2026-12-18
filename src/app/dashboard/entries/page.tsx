@@ -108,11 +108,17 @@ export default async function ContingentEntriesPage() {
   );
 
   return (
-    <SmartEntryBuilder
-      athletes={athleteRows}
-      classes={classRows}
-      entries={formattedEntries}
-      revisionFee={event?.revisionFee ?? 75000}
-    />
+    <div className="space-y-6">
+      <div>
+        <h1>Kelas</h1>
+        <p className="muted mt-2">Pilih kelas untuk atlet dan kelola pendaftaran.</p>
+      </div>
+      <SmartEntryBuilder
+        athletes={athleteRows}
+        classes={classRows}
+        entries={formattedEntries}
+        revisionFee={event?.revisionFee ?? 75000}
+      />
+    </div>
   );
 }
