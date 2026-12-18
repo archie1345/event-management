@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tkd_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tkd_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tkd_password}
+      POSTGRES_DB: ${POSTGRES_DB:-tkd_event}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tkd_user} -d ${POSTGRES_DB:-tkd_event}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    container_name: tkd_minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin123}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: tkd_minio_init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 3;
+      mc alias set local http://minio:9000 $${S3_ACCESS_KEY:-minioadmin} $${S3_SECRET_KEY:-minioadmin123};
+      mc mb --ignore-existing local/$${S3_BUCKET:-tkd-uploads};
+      exit 0;
+      "
+
+  # Uncomment service 'app' saat deploy full container di VPS
+  # app:
+  #   build: .
+  #   container_name: tkd_web
+  #   restart: unless-stopped
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #     minio:
+  #       condition: service_started
+  #   environment:
+  #     DATABASE_URL: postgresql://tkd_user:tkd_password@postgres:5432/tkd_event
+  #     AUTH_SECRET: ${AUTH_SECRET:-ganti-dengan-random-secret-minimal-32-karakter}
+  #     S3_ENDPOINT: http://minio:9000
+  #     S3_PUBLIC_URL: ${S3_PUBLIC_URL:-http://localhost:9000/tkd-uploads}
+  #     S3_REGION: us-east-1
+  #     S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+  #     S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin123}
+  #     S3_BUCKET: ${S3_BUCKET:-tkd-uploads}
+  #   ports:
+  #     - "3000:3000"
+
+volumes:
+  postgres_data:
+  minio_data:
