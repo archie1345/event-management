@@ -16,8 +16,6 @@ export interface CompetitionClassDTO {
   teamType: "INDIVIDUAL" | "PAIR" | "TEAM";
   minAthletes: number;
   maxAthletes: number;
-  minBirthYear: number | null;
-  maxBirthYear: number | null;
   minWeightKg: number | null;
   maxWeightKg: number | null;
   weightLabel: string | null;
@@ -30,7 +28,6 @@ export interface AthleteSummaryDTO {
   id: string;
   fullName: string;
   gender: "M" | "F";
-  birthDate: string;
   weightKg: number;
   beltRank: string;
   docStatus: "INCOMPLETE" | "PENDING" | "VERIFIED" | "REJECTED";
@@ -61,25 +58,6 @@ export function formatRupiah(amount: number): string {
   }).format(amount);
 }
 
-export function getBirthYear(birthDate: string): number {
-  const year = Number(birthDate.slice(0, 4));
-  return Number.isFinite(year) ? year : 0;
-}
-
-export function detectAgeGroupLabel(birthDate: string, eventYear = 2026): string {
-  const birthYear = getBirthYear(birthDate);
-  if (!birthYear) return "Tidak diketahui";
-  const age = eventYear - birthYear;
-  if (age <= 11) return `Pra-Cadet (${age} thn)`;
-  if (age <= 14) return `Cadet (${age} thn)`;
-  if (age <= 17) return `Junior (${age} thn)`;
-  return `Senior (${age} thn)`;
-}
-
-/**
- * Checks whether a single athlete or group of athletes is eligible for a CompetitionClass
- * based on birth year and gender rules.
- */
 export function checkClassEligibility(
   cls: CompetitionClassDTO,
   selectedAthletes: AthleteSummaryDTO[]
@@ -89,22 +67,6 @@ export function checkClassEligibility(
   }
 
   for (const ath of selectedAthletes) {
-    const birthYear = getBirthYear(ath.birthDate);
-    if (cls.minBirthYear !== null && birthYear < cls.minBirthYear) {
-      return {
-        eligible: false,
-        weightMatch: false,
-        reason: `${ath.fullName} lahir ${birthYear} (minimal kelahiran ${cls.minBirthYear})`,
-      };
-    }
-    if (cls.maxBirthYear !== null && birthYear > cls.maxBirthYear) {
-      return {
-        eligible: false,
-        weightMatch: false,
-        reason: `${ath.fullName} lahir ${birthYear} (maksimal kelahiran ${cls.maxBirthYear})`,
-      };
-    }
-
     if (cls.gender !== "MIXED" && ath.gender !== cls.gender) {
       return {
         eligible: false,

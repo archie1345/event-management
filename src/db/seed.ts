@@ -1,9 +1,10 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   competitionClasses,
-  db,
+  contingents,
+  db as database,
   events,
   users,
 } from "./index";
@@ -20,8 +21,6 @@ function buildKyorugiClasses(): NewClassSeed[] {
   const divisions: Array<{
     ageCategory: "PRA_CADET" | "CADET" | "JUNIOR" | "SENIOR";
     ageLabel: string;
-    minBirthYear: number | null;
-    maxBirthYear: number | null;
     weighInSession: string;
     maleWeights: number[]; // upper limits, last item can be positive for Over (+)
     femaleWeights: number[];
@@ -29,8 +28,6 @@ function buildKyorugiClasses(): NewClassSeed[] {
     {
       ageCategory: "PRA_CADET",
       ageLabel: "Pra-Cadet",
-      minBirthYear: 2015,
-      maxBirthYear: 2020,
       weighInSession: "H-1 Sesi 1 (09:00 - 11:00 WIB) - Meja Timbang A",
       maleWeights: [22, 24, 26, 28, 31, 34, 37, -37],
       femaleWeights: [20, 22, 24, 26, 29, 32, 35, -35],
@@ -38,8 +35,6 @@ function buildKyorugiClasses(): NewClassSeed[] {
     {
       ageCategory: "CADET",
       ageLabel: "Cadet",
-      minBirthYear: 2012,
-      maxBirthYear: 2014,
       weighInSession: "H-1 Sesi 2 (11:00 - 13:00 WIB) - Meja Timbang A",
       maleWeights: [33, 37, 41, 45, 49, 53, 57, 61, 65, -65],
       femaleWeights: [29, 33, 37, 41, 44, 47, 51, 55, 59, -59],
@@ -47,8 +42,6 @@ function buildKyorugiClasses(): NewClassSeed[] {
     {
       ageCategory: "JUNIOR",
       ageLabel: "Junior",
-      minBirthYear: 2009,
-      maxBirthYear: 2011,
       weighInSession: "H-1 Sesi 3 (13:30 - 15:30 WIB) - Meja Timbang B",
       maleWeights: [45, 48, 51, 55, 59, 63, 68, 73, 78, -78],
       femaleWeights: [42, 44, 46, 49, 52, 55, 59, 63, 68, -68],
@@ -56,8 +49,6 @@ function buildKyorugiClasses(): NewClassSeed[] {
     {
       ageCategory: "SENIOR",
       ageLabel: "Senior",
-      minBirthYear: null,
-      maxBirthYear: 2008,
       weighInSession: "H-1 Sesi 4 (15:30 - 17:30 WIB) - Meja Timbang B",
       maleWeights: [54, 58, 63, 68, 74, 80, 87, -87],
       femaleWeights: [46, 49, 53, 57, 62, 67, 73, -73],
@@ -77,14 +68,12 @@ function buildKyorugiClasses(): NewClassSeed[] {
           const isOver = w < 0;
           const absW = Math.abs(w);
           const prevW = idx === 0 ? null : Math.abs(weights[idx - 1]);
-          const shortTag = isOver
-            ? `${gender}+${absW}`
-            : `${gender}-${absW}`;
+          const shortTag = isOver ? `${gender}+${absW}` : `${gender}-${absW}`;
           const weightLabel = isOver
             ? `${shortTag} (Over ${absW}.0 kg)`
             : prevW
-            ? `${shortTag} (${prevW}.01 - ${absW}.0 kg)`
-            : `${shortTag} (Max ${absW}.0 kg)`;
+              ? `${shortTag} (${prevW}.01 - ${absW}.0 kg)`
+              : `${shortTag} (Max ${absW}.0 kg)`;
 
           const codeSuffix = isOver ? `O${absW}` : `U${absW}`;
           const code = `KYORUGI-${level}-${div.ageCategory}-${gender}-${codeSuffix}`;
@@ -100,8 +89,6 @@ function buildKyorugiClasses(): NewClassSeed[] {
             teamType: "INDIVIDUAL",
             minAthletes: 1,
             maxAthletes: 1,
-            minBirthYear: div.minBirthYear,
-            maxBirthYear: div.maxBirthYear,
             minWeightKg: isOver ? absW : prevW,
             maxWeightKg: isOver ? null : absW,
             weightLabel,
@@ -126,13 +113,11 @@ function buildPoomsaeClasses(): NewClassSeed[] {
   const recognizedAges: Array<{
     ageCategory: "PRA_CADET" | "CADET" | "JUNIOR" | "SENIOR";
     label: string;
-    minBirthYear: number | null;
-    maxBirthYear: number | null;
   }> = [
-    { ageCategory: "PRA_CADET", label: "Pra-Cadet", minBirthYear: 2015, maxBirthYear: 2020 },
-    { ageCategory: "CADET", label: "Cadet", minBirthYear: 2012, maxBirthYear: 2014 },
-    { ageCategory: "JUNIOR", label: "Junior", minBirthYear: 2009, maxBirthYear: 2011 },
-    { ageCategory: "SENIOR", label: "Senior", minBirthYear: null, maxBirthYear: 2008 },
+    { ageCategory: "PRA_CADET", label: "Pra-Cadet" },
+    { ageCategory: "CADET", label: "Cadet" },
+    { ageCategory: "JUNIOR", label: "Junior" },
+    { ageCategory: "SENIOR", label: "Senior" },
   ];
 
   for (const level of ["PRESTASI", "PEMULA"] as const) {
@@ -151,8 +136,6 @@ function buildPoomsaeClasses(): NewClassSeed[] {
           teamType: "INDIVIDUAL",
           minAthletes: 1,
           maxAthletes: 1,
-          minBirthYear: age.minBirthYear,
-          maxBirthYear: age.maxBirthYear,
           feeAmount: level === "PRESTASI" ? 450000 : 375000,
           pricingUnit: "PER_ENTRY",
           isActive: true,
@@ -171,8 +154,6 @@ function buildPoomsaeClasses(): NewClassSeed[] {
           teamType: "PAIR",
           minAthletes: 2,
           maxAthletes: 2,
-          minBirthYear: age.minBirthYear,
-          maxBirthYear: age.maxBirthYear,
           feeAmount: 750000,
           pricingUnit: "PER_ENTRY",
           isActive: true,
@@ -190,8 +171,6 @@ function buildPoomsaeClasses(): NewClassSeed[] {
             teamType: "TEAM",
             minAthletes: 3,
             maxAthletes: 3,
-            minBirthYear: age.minBirthYear,
-            maxBirthYear: age.maxBirthYear,
             feeAmount: 1050000,
             pricingUnit: "PER_ENTRY",
             isActive: true,
@@ -205,11 +184,9 @@ function buildPoomsaeClasses(): NewClassSeed[] {
   const freestyleAges: Array<{
     ageCategory: "UNDER_17" | "OVER_17";
     label: string;
-    minBirthYear: number | null;
-    maxBirthYear: number | null;
   }> = [
-    { ageCategory: "UNDER_17", label: "Under 17", minBirthYear: 2009, maxBirthYear: 2014 },
-    { ageCategory: "OVER_17", label: "Over 17", minBirthYear: null, maxBirthYear: 2008 },
+    { ageCategory: "UNDER_17", label: "Under 17" },
+    { ageCategory: "OVER_17", label: "Over 17" },
   ];
 
   for (const age of freestyleAges) {
@@ -225,8 +202,6 @@ function buildPoomsaeClasses(): NewClassSeed[] {
         teamType: "INDIVIDUAL",
         minAthletes: 1,
         maxAthletes: 1,
-        minBirthYear: age.minBirthYear,
-        maxBirthYear: age.maxBirthYear,
         feeAmount: 500000,
         pricingUnit: "PER_ENTRY",
         isActive: true,
@@ -243,8 +218,6 @@ function buildPoomsaeClasses(): NewClassSeed[] {
       teamType: "PAIR",
       minAthletes: 2,
       maxAthletes: 2,
-      minBirthYear: age.minBirthYear,
-      maxBirthYear: age.maxBirthYear,
       feeAmount: 850000,
       pricingUnit: "PER_ENTRY",
       isActive: true,
@@ -260,8 +233,6 @@ function buildPoomsaeClasses(): NewClassSeed[] {
       teamType: "TEAM",
       minAthletes: 5,
       maxAthletes: 5,
-      minBirthYear: age.minBirthYear,
-      maxBirthYear: age.maxBirthYear,
       feeAmount: 1500000,
       pricingUnit: "PER_ENTRY",
       isActive: true,
@@ -278,85 +249,116 @@ async function seed() {
     await ensureBucketExists();
     console.log("S3/MinIO bucket siap.");
   } catch (err) {
-    console.warn("Skip S3 bucket init (pastikan container S3 aktif saat upload):", err instanceof Error ? err.message : err);
+    console.warn(
+      "Skip S3 bucket init (pastikan container S3 aktif saat upload):",
+      err instanceof Error ? err.message : err,
+    );
   }
 
-  // 1. Upsert Active Event
-  let [event] = await db
-    .select()
-    .from(events)
-    .where(eq(events.slug, "kejurprov-tkd-open-2027"));
+  await database.transaction(async (db) => {
+    if (process.argv.includes("--reset")) {
+      const url = new URL(process.env.DATABASE_URL ?? "");
+      if (
+        !["localhost", "127.0.0.1"].includes(url.hostname) ||
+        url.pathname !== "/tkd_event" ||
+        process.env.NODE_ENV === "production"
+      ) {
+        throw new Error("Reset hanya tersedia untuk database lokal tkd_event.");
+      }
+      await db.execute(sql`truncate table
+        tournament.published_sides, tournament.drafts, tournament.history,
+        tournament.transfers, tournament.membership, tournament.roster,
+        tournament.people, tournament.officials, matches, weigh_in_logs,
+        revision_requests, competition_entry_athletes, competition_entries,
+        invoices, athletes, contingents, competition_classes, events, users
+        restart identity`);
+    }
 
-  if (!event) {
-    [event] = await db
-      .insert(events)
-      .values({
-        name: "Kejuaraan Taekwondo Championship 2027",
-        slug: "kejurprov-tkd-open-2027",
-        location: "GOR Utama Jawa Timur",
-        bankName: "BCA",
-        bankAccountNumber: "1234567890",
-        bankAccountHolder: "PANITIA TAEKWONDO CHAMPIONSHIP",
-        contingentFee: 250000,
-        revisionFee: 75000,
-        activeBatchName: "Batch 1 (Dibuka 25 Des)",
-        registrationOpen: true,
-        eventDateLabel: "13 - 15 Februari 2027",
-      })
-      .returning();
-  }
+    // 1. Upsert Active Event
+    let [event] = await db
+      .select()
+      .from(events)
+      .where(eq(events.slug, "kejurprov-tkd-open-2027"));
 
-  // 2. Seed Staff Accounts
-  const defaultPasswordHash = await bcrypt.hash("panitia123", 10);
-  const staffSeeds = [
-    {
-      name: "Super Admin Kejuaraan",
-      email: "admin@tkd.local",
-      role: "SUPER_ADMIN" as const,
-    },
-    {
-      name: "Panitia Verifikasi & Keuangan",
-      email: "verifikasi@tkd.local",
-      role: "ADMIN_VERIFIKASI" as const,
-    },
-    {
-      name: "Petugas Timbang Badan",
-      email: "timbang@tkd.local",
-      role: "PETUGAS_TIMBANG" as const,
-    },
-    {
-      name: "Operator Pertandingan",
-      email: "operator@tkd.local",
-      role: "OPERATOR" as const,
-    },
-  ];
+    if (!event) {
+      [event] = await db
+        .insert(events)
+        .values({
+          name: "Kejuaraan Taekwondo Championship 2027",
+          slug: "kejurprov-tkd-open-2027",
+          location: "GOR Utama Jawa Timur",
+          bankName: "BCA",
+          bankAccountNumber: "1234567890",
+          bankAccountHolder: "PANITIA TAEKWONDO CHAMPIONSHIP",
+          contingentFee: 250000,
+          revisionFee: 75000,
+          activeBatchName: "Batch 1 (Dibuka 25 Des)",
+          registrationOpen: true,
+          finalDay: "2027-02-15",
+          eventDateLabel: "13 - 15 Februari 2027",
+        })
+        .returning();
+    }
 
-  for (const staff of staffSeeds) {
-    await db
-      .insert(users)
-      .values({
-        name: staff.name,
-        email: staff.email,
-        passwordHash: defaultPasswordHash,
-        role: staff.role,
-      })
-      .onConflictDoNothing({ target: users.email });
-  }
+    // 2. Seed accounts without changing existing credentials or team status.
+    const defaultPasswordHash = await bcrypt.hash("panitia123", 10);
+    const accounts = [
+      {
+        name: "Super Admin Kejuaraan",
+        email: "admin@tkd.local",
+        role: "SUPER_ADMIN" as const,
+      },
+      {
+        name: "Admin Event",
+        email: "event@tkd.local",
+        role: "ADMIN" as const,
+      },
+      {
+        name: "Panitia",
+        email: "panitia@tkd.local",
+        role: "PANITIA" as const,
+      },
+      {
+        name: "Manajer Kontingen Demo",
+        email: "kontingen@tkd.local",
+        role: "KONTINGEN" as const,
+      },
+    ];
 
-  // 3. Seed Competition Classes (Kyorugi + Poomsae Recognized + Poomsae Freestyle)
-  const allClasses = [...buildKyorugiClasses(), ...buildPoomsaeClasses()];
-  for (const cls of allClasses) {
+    for (const account of accounts) {
+      const [created] = await db
+        .insert(users)
+        .values({
+          ...account,
+          passwordHash: defaultPasswordHash,
+        })
+        .onConflictDoNothing({ target: users.email })
+        .returning({ id: users.id });
+
+      if (created && account.role === "KONTINGEN") {
+        await db.insert(contingents).values({
+          eventId: event.id,
+          ownerUserId: created.id,
+          name: "Kontingen Demo Surabaya",
+          city: "Surabaya",
+          province: "Jawa Timur",
+          managerName: account.name,
+          managerWhatsapp: "080000000000",
+          status: "UNLOCKED",
+          unlockedAt: new Date(),
+        });
+      }
+    }
+
+    // 3. Seed Competition Classes (Kyorugi + Poomsae Recognized + Poomsae Freestyle)
+    const allClasses = [...buildKyorugiClasses(), ...buildPoomsaeClasses()];
     await db
       .insert(competitionClasses)
-      .values({
-        ...cls,
-        eventId: event.id,
-      })
+      .values(allClasses.map((cls) => ({ ...cls, eventId: event.id })))
       .onConflictDoNothing({ target: competitionClasses.code });
-  }
-
+  });
   console.log(
-    `Seed selesai! Event "${event.name}", 4 akun panitia, dan ${allClasses.length} kelas pertandingan siap digunakan.`
+    "Seed selesai. Event, kelas, dan akun demo untuk empat peran tersedia.",
   );
   process.exit(0);
 }

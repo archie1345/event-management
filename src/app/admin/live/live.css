@@ -1,0 +1,98 @@
+.live {
+  display: grid;
+  gap: 1rem;
+  color: #142541;
+  font-size: 0.9rem;
+  min-width: 0;
+}
+.live section,
+.live article {
+  padding: 1.1rem;
+  border: 1px solid #dce3ed;
+  border-radius: 1rem;
+  background: white;
+  min-width: 0;
+}
+.live h2,
+.live summary {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.live summary {
+  cursor: pointer;
+}
+.live input:not([type="checkbox"]),
+.live select {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid #b6c4d6;
+  background: white;
+  color: #142541;
+}
+.live form,
+.live nav,
+.live .line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: end;
+}
+.live label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  max-width: 100%;
+}
+.live button,
+.live nav a {
+  border-radius: 0.6rem;
+  padding: 0.6rem 0.9rem;
+  font-weight: 600;
+  background: #1854c5;
+  color: white;
+}
+.live nav a:not([aria-current]) {
+  color: #264166;
+  background: #e4ecf7;
+}
+.live button:hover {
+  background: #153579;
+}
+.live small {
+  display: block;
+  color: #526480;
+  margin: 0.4rem 0;
+  overflow-wrap: anywhere;
+}
+.live table {
+  text-align: left;
+  width: 100%;
+  font-size: 0.8rem;
+}
+.live td,
+.live th {
+  padding: 0.6rem;
+  border-bottom: 1px solid #dee6f1;
+  white-space: nowrap;
+}
+.live th {
+  background: #eef4fa;
+}
+.live .arena {
+  background: #0c1c35;
+  color: white;
+  font-size: 1.25rem;
+}
+@media print {
+  header,
+  .live nav,
+  .live form,
+  .live .controls {
+    display: none !important;
+  }
+  .live article {
+    break-inside: avoid;
+  }
+}

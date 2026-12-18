@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   type RegisteredEntryViewDTO,
   SmartEntryBuilder,
@@ -12,6 +12,7 @@ import {
   contingents,
   db,
   events,
+  weighInLogs,
   invoices,
 } from "@/db";
 import { requireSession } from "@/lib/auth";
@@ -33,7 +34,14 @@ export default async function ContingentEntriesPage() {
     .where(eq(events.id, contingent.eventId));
 
   const athleteRows = await db
-    .select()
+    .select({
+      id: athletes.id,
+      fullName: athletes.fullName,
+      gender: athletes.gender,
+      weightKg: athletes.weightKg,
+      beltRank: athletes.beltRank,
+      docStatus: athletes.docStatus,
+    })
     .from(athletes)
     .where(eq(athletes.contingentId, contingent.id))
     .orderBy(asc(athletes.fullName));
@@ -41,7 +49,7 @@ export default async function ContingentEntriesPage() {
   const classRows = await db
     .select()
     .from(competitionClasses)
-    .where(eq(competitionClasses.eventId, contingent.eventId))
+    .where(and(eq(competitionClasses.eventId, contingent.eventId),eq(competitionClasses.isActive,true)))
     .orderBy(asc(competitionClasses.code));
 
   const entryRows = await db
@@ -49,12 +57,14 @@ export default async function ContingentEntriesPage() {
       entry: competitionEntries,
       cls: competitionClasses,
       inv: invoices,
+      schedule: weighInLogs.scheduled,
     })
     .from(competitionEntries)
     .innerJoin(
       competitionClasses,
       eq(competitionEntries.competitionClassId, competitionClasses.id)
     )
+    .leftJoin(weighInLogs,eq(weighInLogs.entryId,competitionEntries.id))
     .leftJoin(invoices, eq(competitionEntries.invoiceId, invoices.id))
     .where(eq(competitionEntries.contingentId, contingent.id))
     .orderBy(desc(competitionEntries.createdAt));
@@ -83,12 +93,12 @@ export default async function ContingentEntriesPage() {
   }
 
   const formattedEntries: RegisteredEntryViewDTO[] = entryRows.map(
-    ({ entry, cls, inv }) => ({
+    ({ entry, cls, inv, schedule }) => ({
       id: entry.id,
       classId: cls.id,
       classLabel: cls.searchLabel,
       discipline: cls.discipline,
-      weighInSessionLabel: cls.weighInSessionLabel,
+      weighInSessionLabel: schedule ?? cls.weighInSessionLabel,
       teamName: entry.teamName,
       athleteNames: namesByEntry.get(entry.id) ?? [],
       calculatedFee: entry.calculatedFee,

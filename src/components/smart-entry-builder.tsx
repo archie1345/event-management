@@ -22,7 +22,6 @@ import {
   type CompetitionClassDTO,
   calculateEntryFee,
   checkClassEligibility,
-  detectAgeGroupLabel,
   formatRupiah,
   matchCompetitionClassQuery,
 } from "@/lib/taekwondo";
@@ -150,7 +149,7 @@ export function SmartEntryBuilder({
               className="rounded text-red-600"
             />
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            Auto-filter umur & gender atlet
+            Filter otomatis berdasarkan gender
           </label>
         </div>
 
@@ -208,7 +207,6 @@ export function SmartEntryBuilder({
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
                           {ath.gender === "M" ? "Putra (M)" : "Putri (F)"} •{" "}
-                          {detectAgeGroupLabel(ath.birthDate)} •{" "}
                           <strong>{ath.weightKg} kg</strong>
                         </div>
                       </div>
@@ -275,8 +273,7 @@ export function SmartEntryBuilder({
             <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
               {filteredClasses.length === 0 ? (
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-                  Tidak ada kelas yang cocok dengan kata kunci / filter usia
-                  atlet saat ini.
+                  Tidak ada kelas yang sesuai dengan pencarian dan pilihan atlet.
                 </div>
               ) : (
                 filteredClasses.map(({ cls, eligible, weightMatch, reason }) => {
@@ -499,7 +496,8 @@ export function SmartEntryBuilder({
                     </span>
 
                     {entry.status === "DRAFT" && (
-                      <form action={deleteDraftEntryAction}>
+                      <form action={deleteDraftEntryAction} onSubmit={e=>{if(!window.confirm("Hapus pendaftaran draf ini?")) e.preventDefault()}}>
+<input type="hidden" name="confirm" value="yes" />
                         <input type="hidden" name="entryId" value={entry.id} />
                         <button
                           type="submit"

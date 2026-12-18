@@ -6,7 +6,7 @@ const globalForDb = globalThis as unknown as {
   pool: Pool | undefined;
 };
 
-const pool =
+export const pool =
   globalForDb.pool ??
   new Pool({
     connectionString:

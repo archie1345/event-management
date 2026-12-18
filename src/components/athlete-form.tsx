@@ -7,7 +7,7 @@ import {
   createAthleteAction,
   updateAthleteDocumentsAction,
 } from "@/actions/contingent-actions";
-import { BELT_RANKS, detectAgeGroupLabel } from "@/lib/taekwondo";
+import { BELT_RANKS } from "@/lib/taekwondo";
 
 const initialState: ActionState = {};
 
@@ -16,7 +16,6 @@ export function CreateAthleteForm() {
     createAthleteAction,
     initialState
   );
-  const [birthDate, setBirthDate] = useState("");
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -29,7 +28,7 @@ export function CreateAthleteForm() {
             Tambah Atlet Baru
           </h2>
           <p className="text-xs text-slate-500">
-            Kategori usia terdeteksi otomatis berdasarkan tahun kelahiran.
+            Pilih kategori usia saat mendaftarkan kelas pertandingan.
           </p>
         </div>
       </div>
@@ -97,15 +96,8 @@ export function CreateAthleteForm() {
               name="birthDate"
               type="date"
               required
-              value={birthDate}
-              onChange={(e) => setBirthDate(e.target.value)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-600"
             />
-            {birthDate && (
-              <span className="inline-block mt-1 text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
-                Deteksi: {detectAgeGroupLabel(birthDate)}
-              </span>
-            )}
           </div>
 
           <div>

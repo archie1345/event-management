@@ -7,7 +7,6 @@ import {
 } from "@/components/athlete-form";
 import { athletes, contingents, db } from "@/db";
 import { requireSession } from "@/lib/auth";
-import { detectAgeGroupLabel } from "@/lib/taekwondo";
 
 export default async function ContingentAthletesPage() {
   const session = await requireSession();
@@ -53,9 +52,6 @@ export default async function ContingentAthletesPage() {
                       </span>
                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                         {ath.gender === "M" ? "Putra (M)" : "Putri (F)"}
-                      </span>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700">
-                        {detectAgeGroupLabel(ath.birthDate)}
                       </span>
                       {ath.docStatus === "VERIFIED" && (
                         <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">

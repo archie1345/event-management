@@ -1,7 +1,7 @@
 "use server";
 
 import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
+import { and, sql, desc, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { contingents, db, events, invoices, users } from "@/db";
@@ -24,11 +24,13 @@ const registerSchema = z.object({
 
 export async function registerContingentAction(
   _prev: ActionState,
-  formData: FormData
+  formData: FormData,
 ): Promise<ActionState> {
   const parsed = registerSchema.safeParse({
     managerName: formData.get("managerName"),
-    email: String(formData.get("email") ?? "").trim().toLowerCase(),
+    email: String(formData.get("email") ?? "")
+      .trim()
+      .toLowerCase(),
     managerWhatsapp: formData.get("managerWhatsapp"),
     password: formData.get("password"),
     contingentName: formData.get("contingentName"),
@@ -51,11 +53,20 @@ export async function registerContingentAction(
     return { error: "Email tersebut sudah terdaftar. Silakan login." };
   }
 
-  const [activeEvent] = await db.select().from(events).limit(1);
+  const [activeEvent] = await db
+    .select()
+    .from(events)
+    .where(
+      and(
+        eq(events.registrationOpen, true),
+        sql`coalesce(tournament.deadline(events)>now(),true)`,
+      ),
+    )
+    .orderBy(desc(events.createdAt))
+    .limit(1);
   if (!activeEvent) {
     return {
-      error:
-        "Event belum diinisialisasi. Jalankan `pnpm db:seed` terlebih dahulu.",
+      error: "Belum ada event yang membuka pendaftaran.",
     };
   }
   if (!activeEvent.registrationOpen) {
@@ -64,41 +75,45 @@ export async function registerContingentAction(
 
   const passwordHash = await bcrypt.hash(data.password, 10);
 
-  const [newUser] = await db
-    .insert(users)
-    .values({
-      name: data.managerName,
-      email: data.email,
-      phone: data.managerWhatsapp,
-      passwordHash,
-      role: "KONTINGEN",
-    })
-    .returning();
+  const { newUser, newContingent } = await db.transaction(async (db) => {
+    const [newUser] = await db
+      .insert(users)
+      .values({
+        name: data.managerName,
+        email: data.email,
+        phone: data.managerWhatsapp,
+        passwordHash,
+        role: "KONTINGEN",
+      })
+      .returning();
 
-  const [newContingent] = await db
-    .insert(contingents)
-    .values({
-      eventId: activeEvent.id,
-      ownerUserId: newUser.id,
-      name: data.contingentName,
-      city: data.city,
-      province: data.province,
-      managerName: data.managerName,
-      managerWhatsapp: data.managerWhatsapp,
-      status: "LOCKED",
-    })
-    .returning();
+    await db.execute(sql`select set_config('tkd.actor',${newUser.id},true)`);
+    const [newContingent] = await db
+      .insert(contingents)
+      .values({
+        eventId: activeEvent.id,
+        ownerUserId: newUser.id,
+        name: data.contingentName,
+        city: data.city,
+        province: data.province,
+        managerName: data.managerName,
+        managerWhatsapp: data.managerWhatsapp,
+        status: "LOCKED",
+      })
+      .returning();
 
-  // Otomatis buat tagihan Tahap 1: Pendaftaran Kontingen (Lock Gate)
-  const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
-  await db.insert(invoices).values({
-    invoiceNumber: `INV-KTG-${Date.now().toString().slice(-6)}-${suffix}`,
-    contingentId: newContingent.id,
-    type: "CONTINGENT_REGISTRATION",
-    totalAmount: activeEvent.contingentFee,
-    status: "UNPAID",
+    // Otomatis buat tagihan Tahap 1: Pendaftaran Kontingen (Lock Gate)
+    const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+    await db.insert(invoices).values({
+      invoiceNumber: `INV-KTG-${Date.now().toString().slice(-6)}-${suffix}`,
+      contingentId: newContingent.id,
+      type: "CONTINGENT_REGISTRATION",
+      totalAmount: activeEvent.contingentFee,
+      status: "UNPAID",
+    });
+
+    return { newUser, newContingent };
   });
-
   await createSessionCookie({
     userId: newUser.id,
     name: newUser.name,
@@ -112,9 +127,11 @@ export async function registerContingentAction(
 
 export async function loginAction(
   _prev: ActionState,
-  formData: FormData
+  formData: FormData,
 ): Promise<ActionState> {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const email = String(formData.get("email") ?? "")
+    .trim()
+    .toLowerCase();
   const password = String(formData.get("password") ?? "");
 
   if (!email || !password) {
@@ -122,7 +139,7 @@ export async function loginAction(
   }
 
   const [user] = await db.select().from(users).where(eq(users.email, email));
-  if (!user) {
+  if (!user || user.suspended) {
     return { error: "Email atau password salah." };
   }
 
@@ -140,6 +157,9 @@ export async function loginAction(
     contingentId = ctg?.id;
   }
 
+  await db.execute(
+    sql`insert into tournament.history(actor,action) values(${user.id},'LOGIN')`,
+  );
   await createSessionCookie({
     userId: user.id,
     name: user.name,

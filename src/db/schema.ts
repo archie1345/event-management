@@ -12,9 +12,8 @@ import {
 
 export const userRoleEnum = pgEnum("user_role", [
   "SUPER_ADMIN",
-  "ADMIN_VERIFIKASI",
-  "PETUGAS_TIMBANG",
-  "OPERATOR",
+  "ADMIN",
+  "PANITIA",
   "KONTINGEN",
 ]);
 
@@ -112,6 +111,11 @@ export const events = pgTable("events", {
   revisionFee: integer("revision_fee").notNull().default(75000),
   activeBatchName: text("active_batch_name").notNull().default("Batch 1"),
   registrationOpen: boolean("registration_open").notNull().default(true),
+  finalDay: text("final_day"),
+  zone: text("zone").notNull().default("Asia/Jakarta"),
+  cutoff: text("cutoff").notNull().default("00:00"),
+  suTransferOnly: boolean("su_transfer_only").notNull().default(false),
+  allowExceptions: boolean("allow_exceptions").notNull().default(false),
   eventDateLabel: text("event_date_label").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
@@ -123,6 +127,7 @@ export const users = pgTable("users", {
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   phone: text("phone"),
+  suspended: boolean("suspended").notNull().default(false),
   passwordHash: text("password_hash").notNull(),
   role: userRoleEnum("role").notNull().default("KONTINGEN"),
   createdAt: timestamp("created_at", { withTimezone: true })
@@ -187,8 +192,6 @@ export const competitionClasses = pgTable("competition_classes", {
   teamType: teamTypeEnum("team_type").notNull().default("INDIVIDUAL"),
   minAthletes: integer("min_athletes").notNull().default(1),
   maxAthletes: integer("max_athletes").notNull().default(1),
-  minBirthYear: integer("min_birth_year"),
-  maxBirthYear: integer("max_birth_year"),
   minWeightKg: real("min_weight_kg"),
   maxWeightKg: real("max_weight_kg"),
   weightLabel: text("weight_label"), // e.g. "M-45 (Max 45.0 kg)"
@@ -278,6 +281,8 @@ export const weighInLogs = pgTable("weigh_in_logs", {
   athleteId: uuid("athlete_id")
     .notNull()
     .references(() => athletes.id, { onDelete: "cascade" }),
+  scheduled: text("scheduled"),
+  source: text("source"),
   measuredWeightKg: real("measured_weight_kg"),
   result: weighInStatusEnum("result").notNull().default("NOT_CHECKED"),
   notes: text("notes"),
@@ -298,6 +303,11 @@ export const matches = pgTable("matches", {
   roundLabel: text("round_label").notNull(),
   blueEntryId: uuid("blue_entry_id").references(() => competitionEntries.id),
   redEntryId: uuid("red_entry_id").references(() => competitionEntries.id),
+  scheduled: text("scheduled"),
+  source: text("source"),
+  published: boolean("published").notNull().default(false),
+  blueFrom: uuid("blue_from"),
+  redFrom: uuid("red_from"),
   winnerCorner: text("winner_corner"), // "BLUE" | "RED"
   scoreSummary: text("score_summary"),
 });

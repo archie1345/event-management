@@ -128,7 +128,7 @@ export default async function DashboardLayout({
               <Receipt className="w-3.5 h-3.5" />
               Tagihan & Pembayaran
             </Link>
-          </nav>
+          <Link className="whitespace-nowrap text-sm font-bold" href="/admin/live">Mutasi Atlet</Link></nav>
         </div>
       </header>
 

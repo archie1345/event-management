@@ -1,13 +1,10 @@
+import { db, users } from "@/db";
+import { eq } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-export type UserRole =
-  | "SUPER_ADMIN"
-  | "ADMIN_VERIFIKASI"
-  | "PETUGAS_TIMBANG"
-  | "OPERATOR"
-  | "KONTINGEN";
+export type UserRole = typeof users.$inferSelect.role;
 
 export interface SessionPayload {
   userId: string;
@@ -20,9 +17,8 @@ export interface SessionPayload {
 const SESSION_COOKIE_NAME = "tkd_session";
 
 function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.AUTH_SECRET ??
-    "ganti-dengan-random-secret-minimal-32-karakter-2026";
+  const secret = process.env.AUTH_SECRET;
+  if (!secret) throw new Error("AUTH_SECRET wajib diatur.");
   return new TextEncoder().encode(secret);
 }
 
@@ -55,11 +51,27 @@ export async function getSession(): Promise<SessionPayload | null> {
 
   try {
     const { payload } = await jwtVerify(token, getSecretKey());
+    const [current] = await db
+      .select({
+        role: users.role,
+        suspended: users.suspended,
+        email: users.email,
+        name: users.name,
+      })
+      .from(users)
+      .where(eq(users.id, String(payload.userId)));
+    if (
+      !current ||
+      current.suspended ||
+      current.role !== payload.role ||
+      current.email !== payload.email
+    )
+      return null;
     return {
       userId: String(payload.userId),
-      name: String(payload.name),
+      name: current.name,
       email: String(payload.email),
-      role: payload.role as UserRole,
+      role: current.role,
       contingentId: payload.contingentId
         ? String(payload.contingentId)
         : undefined,
@@ -78,7 +90,7 @@ export async function requireSession(): Promise<SessionPayload> {
 }
 
 export async function requireStaffSession(
-  allowedRoles?: UserRole[]
+  allowedRoles?: UserRole[],
 ): Promise<SessionPayload> {
   const session = await requireSession();
   if (session.role === "KONTINGEN") {
