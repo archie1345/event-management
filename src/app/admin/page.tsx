@@ -85,7 +85,7 @@ export default async function Overview(props: Params) {
  select a.full_name label,a.full_name term,'Atlet' kind,'/admin/athletes' path from athletes a join contingents c on c.id=a.contingent_id where c.event_id=${id}
  union all select name,name,'Kontingen','/admin?view=teams' from contingents where event_id=${id}
  union all select i.invoice_number,i.invoice_number,'Tagihan','/admin/payments' from invoices i join contingents c on c.id=i.contingent_id where c.event_id=${id}
- union all select concat('Arena ',arena,' #',match_number),match_number::text,'Pertandingan','/admin/live?tab=match' from matches where event_id=${id}
+ union all select concat('Arena ',arena,' #',match_number),match_number::text,'Pertandingan','/admin/schedule' from matches where event_id=${id}
  ) results where label ilike ${like} order by kind,label limit 21 offset ${offset}`)
     ).rows;
     return (
@@ -160,7 +160,7 @@ export default async function Overview(props: Params) {
         <section className="panel">
           <div className="flex justify-between gap-3 mb-4">
             <h2 className="font-bold text-lg">Antrean pertandingan</h2>
-            <Link className="accent" href={link("/admin/live?tab=match")}>
+            <Link className="accent" href={link("/admin/schedule")}>
               Jadwal Tanding
             </Link>
           </div>
@@ -183,7 +183,7 @@ export default async function Overview(props: Params) {
                       <td>
                         <Link
                           href={link(
-                            "/admin/live?tab=match&q=" + g.match_number,
+                            "/admin/schedule?q=" + g.match_number,
                           )}
                         >
                           #{g.match_number}

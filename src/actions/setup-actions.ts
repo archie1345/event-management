@@ -15,6 +15,7 @@ import {
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { competitionClasses, db, events, users } from "@/db";
 import { requireStaffSession } from "@/lib/auth";
 
@@ -123,30 +124,47 @@ export async function saveClassAction(form: FormData) {
               " kg"
             : null,
       });
-      revalidatePath("/admin/setup");
+      revalidatePath("/admin/classes");
+      revalidatePath("/admin/weigh-in/schedule");
+      revalidatePath("/dashboard/entries");
       return;
     }
-    const rawDate = value(form, "weighInScheduleAt");
-    const schedule = rawDate
-      ? (
-          await db.execute<{ at: Date }>(
-            sql`select ${rawDate}::timestamp at time zone e.zone as at from events e join competition_classes c on c.event_id=e.id where c.id=${id}`,
-          )
-        ).rows[0].at
-      : null;
-    if (schedule && Number.isNaN(new Date(schedule).getTime())) return;
     await db
       .update(competitionClasses)
       .set({
         feeAmount,
-        weighInScheduleAt: schedule ? new Date(schedule) : null,
-        weighInSessionLabel: value(form, "weighInSessionLabel") || null,
         isActive: form.get("isActive") === "on",
       })
-      .where(eq(competitionClasses.id, id));
-    revalidatePath("/admin/setup");
-    revalidatePath("/admin/weigh-in");
+      .where(sql`${competitionClasses.id}=${id} and ${competitionClasses.eventId}=${value(form, "eventId")}`);
+    revalidatePath("/admin/classes");
+    revalidatePath("/dashboard/entries");
   });
+}
+
+export async function saveClassWeighScheduleAction(form: FormData) {
+  const user = await requireStaffSession(["SUPER_ADMIN", "ADMIN"]);
+  const event = value(form, "eventId");
+  const query = new URLSearchParams({ event, q: value(form, "q"), page: value(form, "page") });
+  try {
+    await change(user, form, async (tx) => {
+      const date = value(form, "weighInScheduleAt");
+      check(!date || (validDay(date.slice(0, 10)) && /^\d{4}-\d\d-\d\dT([01]\d|2[0-3]):[0-5]\d$/.test(date)), "Periksa tanggal dan waktu.");
+      const result = await tx.execute(sql`
+        update competition_classes c
+        set weigh_in_schedule_at = ${date || null}::timestamp at time zone e.zone,
+            weigh_in_session_label = ${value(form, "weighInSessionLabel") || null}
+        from events e where c.id=${value(form, "id")} and c.event_id=e.id and e.id=${event}
+      `);
+      check(result.rowCount, "Kelas tidak ditemukan.");
+    });
+    query.set("ok", "1");
+    revalidatePath("/admin/weigh-in/schedule");
+    revalidatePath("/admin/weigh-in");
+    revalidatePath("/dashboard/entries");
+  } catch {
+    query.set("error", "1");
+  }
+  redirect(`/admin/weigh-in/schedule?${query}`);
 }
 
 export async function saveUserAction(form: FormData) {

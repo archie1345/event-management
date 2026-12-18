@@ -1,19 +1,10 @@
-import { listing, type Params } from "../list";
+import type { Params } from "../list";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { sql } from "drizzle-orm";
-import {
-  disciplineEnum,
-  levelEnum,
-  ageCategoryEnum,
-  classGenderEnum,
-  teamTypeEnum,
-  pricingUnitEnum,
-  db,
-  events,
-  competitionClasses,
-} from "@/db";
+import { db, events } from "@/db";
 import { requireStaffSession } from "@/lib/auth";
-import { saveClassAction, saveEventAction } from "@/actions/setup-actions";
+import { saveEventAction } from "@/actions/setup-actions";
 
 const field = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm";
 const input = (name: string, label: string, value = "", type = "text") => (
@@ -36,9 +27,12 @@ export default async function AdminSetupPage({
 }) {
   const staff = await requireStaffSession(["SUPER_ADMIN", "ADMIN"]);
   const params = await searchParams;
-  const classView = params.view === "classes";
-  const classList = classView ? await listing({ searchParams }) : null;
-  const selected = classList?.event?.id ?? params.event;
+  if (params.view === "classes") {
+    const query = new URLSearchParams(params);
+    query.delete("view");
+    redirect(`/admin/classes?${query}`);
+  }
+  const selected = params.event;
   const allEvents = await db
     .select({
       event: events,
@@ -50,46 +44,22 @@ export default async function AdminSetupPage({
     ? allEvents.find((x) => x.event.id === selected)
     : allEvents[0];
   const event = current?.event;
-  const classes = event && classList
-    ? await db
-        .select({
-          item: competitionClasses,
-          local: sql<string>`to_char(weigh_in_schedule_at at time zone ${event.zone},'YYYY-MM-DD"T"HH24:MI')`,
-        })
-        .from(competitionClasses)
-        .where(
-          sql`event_id=${event.id} and concat_ws(' ',code,search_label) ilike ${classList.like} and (${!classList.status} or is_active=${classList.status === "AKTIF"})`,
-        )
-        .limit(21)
-        .offset(classList.offset)
-        .orderBy(competitionClasses.code)
-    : [];
   const reason = current?.locked ? (
     <label>
       Event terkunci · Alasan perubahan SU
       <input className={field} name="reason" required />
     </label>
   ) : null;
-  const select = (name: string, label: string, values: string[]) => (
-    <label>
-      {label}
-      <select name={name} className={field}>
-        {values.map((v) => (
-          <option key={v}>{v}</option>
-        ))}
-      </select>
-    </label>
-  );
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1>{classView ? "Kelas" : "Pengaturan Event"}</h1>
+          <h1>Pengaturan Event</h1>
           <p className="muted mt-2">
-            {classView ? "Kelola kategori, biaya, dan status kelas untuk event ini." : "Kelola informasi, pendaftaran, dan pembayaran event."}
+            Kelola informasi, pendaftaran, dan pembayaran event.
           </p>
         </div>
-        {!classView && event && (
+        {event && (
           <Link className="primary min-h-11" href="?event=new">Tambah event</Link>
         )}
       </div>
@@ -97,7 +67,7 @@ export default async function AdminSetupPage({
         <p>Event terkunci. Hanya Super Admin dapat melakukan perubahan.</p>
       )}
       <div className="space-y-6">
-        {!classView && <section className="panel">
+        <section className="panel">
           <h2 className="mb-4 text-lg font-bold">
             {event ? event.name : "Tambah event"}
           </h2>
@@ -196,117 +166,7 @@ export default async function AdminSetupPage({
               <button type="reset">Batal</button>
             </form>
           </fieldset>
-        </section>}
-        {classView && !event && (
-          <section className="panel">
-            Belum ada event. <Link className="accent" href="/admin/setup?event=new">Tambah event</Link>
-          </section>
-        )}
-        {classView && event && (!current?.locked || staff.role === "SUPER_ADMIN") && (
-          <details className="panel">
-            <summary className="min-h-11 cursor-pointer py-2 font-bold">
-              + Tambah kelas
-            </summary>
-            <form
-              action={saveClassAction}
-              className="mt-4 grid gap-4 sm:grid-cols-3 text-sm"
-            >
-              <input type="hidden" name="eventId" value={event.id} />
-              {input("code", "Kode unik")}
-              {input("searchLabel", "Nama kelas")}
-              {input("feeAmount", "Biaya", "0", "number")}
-              {select("discipline", "Disiplin", disciplineEnum.enumValues)}
-              {select("level", "Divisi", levelEnum.enumValues)}
-              {select("ageCategory", "Kategori", ageCategoryEnum.enumValues)}
-              {select("gender", "Gender", classGenderEnum.enumValues)}
-              {select("teamType", "Jenis", teamTypeEnum.enumValues)}
-              {select("pricingUnit", "Tarif", pricingUnitEnum.enumValues)}
-              {input("count", "Jumlah atlet", "1", "number")}
-              {Object.entries({
-                minWeightKg: "Berat minimum (kg)",
-                maxWeightKg: "Berat maksimum (kg)",
-              }).map(([k, v]) => (
-                <label key={k}>
-                  {v}
-                  <input type="number" min="1" className={field} name={k} />
-                </label>
-              ))}
-              {(!current?.locked || staff.role === "SUPER_ADMIN") && reason}
-              <button className="bg-blue-700 text-white rounded-lg p-2">
-                Tambah kelas
-              </button>
-              <button type="reset">Batal</button>
-            </form>
-          </details>
-        )}
-        {event && classList && <section className="panel">
-          <h2 className="text-lg font-bold">Daftar kelas</h2>
-          <div className="space-y-3">
-            {classList.filters(["AKTIF", "NONAKTIF"], "classes")}
-            {!classes.length && <p>Belum ada kelas yang sesuai.</p>}
-            {classes.slice(0, 20).map(({ item, local }) => (
-              <fieldset
-                key={item.id}
-                disabled={!!current?.locked && staff.role !== "SUPER_ADMIN"}
-              >
-                <form
-                  action={saveClassAction}
-                  className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-3"
-                >
-                  <input type="hidden" name="id" value={item.id} />
-                  {(!current?.locked || staff.role === "SUPER_ADMIN") && reason}
-                  <div>
-                    <div className="text-sm font-bold">{item.searchLabel}</div>
-                    <div className="muted text-sm">{item.code}</div>
-                  </div>
-                  <label className="text-xs font-semibold">
-                    Biaya (Rp)
-                    <input
-                      className={`${field} mt-1`}
-                      name="feeAmount"
-                      type="number"
-                      min="0"
-                      required
-                      defaultValue={item.feeAmount}
-                    />
-                  </label>
-                  <label className="text-xs font-semibold">
-                    Waktu timbang badan
-                    <input
-                      className={`${field} mt-1`}
-                      name="weighInScheduleAt"
-                      type="datetime-local"
-                      defaultValue={local ?? ""}
-                    />
-                  </label>
-                  <label className="text-xs font-semibold">
-                    Sesi / lokasi timbang
-                    <input
-                      className={`${field} mt-1`}
-                      name="weighInSessionLabel"
-                      defaultValue={item.weighInSessionLabel ?? ""}
-                    />
-                  </label>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label className="text-xs">
-                      <input
-                        name="isActive"
-                        type="checkbox"
-                        defaultChecked={item.isActive}
-                      />{" "}
-                      Aktif
-                    </label>
-                    <button className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white">
-                      Simpan
-                    </button>
-                    <button className="min-h-11 px-2" type="reset">Batal</button>
-                  </div>
-                </form>
-              </fieldset>
-            ))}
-          </div>
-          {classList.pager(classes.length)}
-        </section>}
+        </section>
       </div>
     </div>
   );

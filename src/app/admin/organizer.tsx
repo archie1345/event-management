@@ -111,13 +111,17 @@ export function Organizer({
         [LayoutDashboard, "Ringkasan", "Overview", home, []],
         [Users, "Atlet", "Athletes", "/admin/athletes", []],
         [Receipt, "Pembayaran", "Payments", "/admin/payments", []],
-        ...(manager ? [[Trophy, "Kelas", "Classes", "/admin/setup?view=classes", []] as const] : []),
-        [CalendarDays, "Jadwal Tanding", "Match Schedule", "/admin/live?tab=match", []],
+        ...(manager ? [[Trophy, "Kelas", "Classes", "/admin/classes", []] as const] : []),
+        [CalendarDays, "Jadwal Tanding", "Match Schedule", "/admin/schedule", []],
         [Scale, "Timbang badan", "Weigh-in", "/admin/weigh-in", [
           ["Meja timbang", "Record weights", "/admin/weigh-in"],
           ["Impor jadwal timbang", "Import weigh-ins", "/admin/live?tab=weigh"],
+          ...(manager
+            ? [["Jadwal timbang per kelas", "Class weigh-in schedule", "/admin/weigh-in/schedule"] as const]
+            : []),
         ]],
         [Medal, "Hasil", "Results", "/admin/live?tab=report", [
+          ["Catat hasil", "Record scores", "/admin/live?tab=match"],
           ["Klasemen", "Standings", "/admin/live?tab=report"],
           ["Layar arena", "Arena display", "/admin/live?tab=arena"],
           ["Sertifikat", "Certificates", "/admin/live?tab=certificate"],
