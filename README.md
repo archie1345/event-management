@@ -24,6 +24,7 @@ Sistem pendaftaran kontingen, verifikasi berkas atlet, pencarian kelas instan (*
    ```bash
    docker compose up -d
    ```
+   Bila port 5432 sudah dipakai PostgreSQL lain, isi `POSTGRES_PORT=5433` di `.env` dan ganti `5432` menjadi `5433` di `DATABASE_URL`, lalu ulangi perintah ini.
 
 3. **Install dependencies, sinkronkan skema database, & isi data awal (Seed):**
    ```bash
@@ -46,15 +47,15 @@ Jalankan `pnpm db:push` untuk menyiapkan skema. Gunakan `pnpm db:seed` untuk men
 
 **`pnpm db:reset` menghapus seluruh data aplikasi di PostgreSQL lokal `tkd_event` dan mengisi ulang data demo dalam satu transaksi.** Berkas MinIO tetap tersimpan.
 
-Password default untuk semua akun demo di bawah adalah: `panitia123` *(segera ganti sebelum naik ke VPS production!)*
+Login memakai username, bukan email. Password default untuk semua akun demo di bawah adalah: `panitia123` *(segera ganti sebelum naik ke VPS production!)*
 
-| Email | Role | Hak Akses Utama |
+| Username | Role | Hak Akses Utama |
 | --- | --- | --- |
-| `admin@tkd.local` | `ADMIN` | Akses penuh: pengaturan event, kelas, akun pengguna, log audit JSON, publikasi, dan override data terkunci |
-| `panitia@tkd.local` | `PANITIA` | Verifikasi pembayaran & berkas, meja timbang, penjadwalan, dan pencatatan skor |
-| `kontingen@tkd.local` | `KONTINGEN` | Kontingen Demo Surabaya (`UNLOCKED`) lengkap dengan atlet, entri draf/lunas, dan jadwal |
-| `malang@tkd.local` | `KONTINGEN` | Garuda Taekwondo Malang (`UNLOCKED`) untuk simulasi pertandingan & mutasi lintas tim |
-| `sidoarjo@tkd.local` | `KONTINGEN` | Satria Muda Sidoarjo (`PENDING_VERIFICATION`) untuk simulasi verifikasi tagihan kontingen |
+| `admin` | `ADMIN` | Akses penuh: pengaturan event, kelas, akun pengguna, log audit JSON, publikasi, dan override data terkunci |
+| `panitia` | `PANITIA` | Verifikasi pembayaran & berkas, meja timbang, penjadwalan, dan pencatatan skor |
+| `kontingen` | `KONTINGEN` | Kontingen Demo Surabaya (`UNLOCKED`) lengkap dengan atlet, entri draf/lunas, dan jadwal |
+| `malang` | `KONTINGEN` | Garuda Taekwondo Malang (`UNLOCKED`) untuk simulasi pertandingan & mutasi lintas tim |
+| `sidoarjo` | `KONTINGEN` | Satria Muda Sidoarjo (`PENDING_VERIFICATION`) untuk simulasi verifikasi tagihan kontingen |
 
 ---
 

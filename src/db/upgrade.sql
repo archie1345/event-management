@@ -85,7 +85,13 @@ end $$;
 alter table if exists contingents drop constraint if exists contingents_owner_user_id_unique;
 alter table if exists contingents drop constraint if exists contingents_owner_event_unique;
 drop index if exists contingents_owner_user_id_unique;
-create unique index if not exists contingents_owner_event_unique on contingents (owner_user_id, event_id);
+do $$
+begin
+  -- Fresh databases have no tables yet; Drizzle creates the index there.
+  if to_regclass('public.contingents') is not null then
+    create unique index if not exists contingents_owner_event_unique on contingents (owner_user_id, event_id);
+  end if;
+end $$;
 
 -- 4. Drop global code unique constraint on competition_classes so multiple events can instantiate master classes
 alter table if exists competition_classes drop constraint if exists competition_classes_code_unique;
@@ -94,7 +100,12 @@ drop index if exists competition_classes_code_unique;
 alter table if exists competition_classes
   drop column if exists min_birth_year,
   drop column if exists max_birth_year;
-create unique index if not exists competition_classes_event_code_unique on competition_classes (event_id, code);
+do $$
+begin
+  if to_regclass('public.competition_classes') is not null then
+    create unique index if not exists competition_classes_event_code_unique on competition_classes (event_id, code);
+  end if;
+end $$;
 
 -- 5. Backfill event status & date fields on existing events before Drizzle adds defaults
 do $$
@@ -123,10 +134,12 @@ begin
     select from information_schema.columns
     where table_schema='public' and table_name='events' and column_name='su_transfer_only'
   ) then
+    alter table events add column if not exists transfer_policy text not null default 'BOTH_TEAMS';
     update events set transfer_policy = 'ORGANIZER' where su_transfer_only and transfer_policy = 'BOTH_TEAMS';
     alter table events drop column su_transfer_only;
   end if;
   if to_regclass('tournament.transfers') is not null then
+    alter table tournament.transfers add column if not exists policy text not null default 'BOTH_TEAMS';
     if exists (
       select from information_schema.columns
       where table_schema='tournament' and table_name='transfers' and column_name='su_only'
