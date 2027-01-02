@@ -1,4 +1,5 @@
 "use server";
+import { OFFICIAL_DUTIES } from "@/lib/officials";
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
@@ -241,7 +242,7 @@ export async function operate(form: FormData) {
       if (action === "official") {
         requireRole("manage");
         check(
-          get("name") && ["Pelatih", "Ofisial"].includes(get("duty")),
+          get("name") && (OFFICIAL_DUTIES as readonly string[]).includes(get("duty")),
           "Nama dan tugas wajib.",
         );
         const inserted = await tx.execute(

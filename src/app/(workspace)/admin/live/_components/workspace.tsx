@@ -1,3 +1,4 @@
+import { OFFICIAL_DUTIES } from "@/lib/officials";
 import { Dialog } from "@/components/ui/dialog";
 import { RecordTable } from "@/components/ui/record-table";
 import Link from "next/link";
@@ -990,8 +991,9 @@ export default async function Live({
                 <label className="form-field">
                   <span>Jabatan</span>
                   <select name="duty">
-                    <option value="Pelatih">Pelatih</option>
-                    <option value="Ofisial">Ofisial</option>
+                    {OFFICIAL_DUTIES.map((duty) => (
+                      <option key={duty}>{duty}</option>
+                    ))}
                   </select>
                 </label>
                 {locked && (

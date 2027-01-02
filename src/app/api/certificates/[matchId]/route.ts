@@ -1,11 +1,9 @@
-import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { sql } from "drizzle-orm";
-import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
 import { db, documentTemplates } from "@/db";
 import { getSession } from "@/lib/auth";
-import { fillTemplateText, readCardTemplate } from "@/lib/certificate-template";
-import { getFileFromMinio } from "@/lib/storage";
+import { cardsPdf } from "@/lib/card-pdf";
+import { readCardTemplate } from "@/lib/certificate-template";
 
 export async function GET(
   request: Request,
@@ -69,29 +67,6 @@ export async function GET(
   const { row, template } = chosen;
   const params = new URL(request.url).searchParams;
   const background = params.get("background") !== "0";
-  const pxPerMm = 5;
-  const canvas = createCanvas(
-    Math.round(template.widthMm * pxPerMm),
-    Math.round(template.heightMm * pxPerMm),
-  );
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (background) {
-    if (row.backgroundKey) {
-      const resource = await getFileFromMinio(row.backgroundKey);
-      if (resource.Body) {
-        const image = await loadImage(
-          Buffer.from(await resource.Body.transformToByteArray()),
-        );
-        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      }
-    } else {
-      ctx.strokeStyle = "#20324a";
-      ctx.lineWidth = 5;
-      ctx.strokeRect(12, 12, canvas.width - 24, canvas.height - 24);
-    }
-  }
   const values = {
     "{Nama}": winner.athletes,
     "{Tim}": winner.team,
@@ -104,46 +79,11 @@ export async function GET(
     "{Juara}": template.language === "en" ? "Match winner" : "Pemenang partai",
     "{Medali}": "",
   };
-  ctx.fillStyle = background && row.backgroundKey ? "#20324a" : "#18263a";
-  ctx.textBaseline = "top";
-  for (const layer of template.layers) {
-    const size = ((layer.fontSize * 25.4) / 72) * pxPerMm;
-    ctx.font = `${layer.italic ? "italic " : ""}${layer.bold ? "bold " : ""}${size}px sans-serif`;
-    ctx.textAlign = layer.align;
-    const space =
-      layer.align === "center"
-        ? 2 * Math.min(layer.leftMm, template.widthMm - layer.leftMm)
-        : layer.align === "right"
-          ? layer.leftMm
-          : template.widthMm - layer.leftMm;
-    if (space <= 0) continue;
-    const lines = fillTemplateText(layer.text, values).split("\n");
-    lines.forEach((line, index) =>
-      ctx.fillText(
-        line,
-        layer.leftMm * pxPerMm,
-        layer.topMm * pxPerMm + size * 1.2 * index,
-        space * pxPerMm,
-      ),
-    );
-  }
-
-  const pdf = await PDFDocument.create();
-  pdf.setTitle(template.title);
-  pdf.setLanguage(template.language);
-  const width = (template.widthMm * 72) / 25.4;
-  const height = (template.heightMm * 72) / 25.4;
-  const page = pdf.addPage([width, height]);
-  page.drawImage(await pdf.embedPng(canvas.toBuffer("image/png")), {
-    x: 0,
-    y: 0,
-    width,
-    height,
-  });
+  const pdf = await cardsPdf([{ row, template, values }], background);
   const download = params.get("download") === "1";
   await db.execute(sql`insert into tournament.history(event_id,actor,impersonator,action)
     values(${winner.event_id},${staff.userId},${staff.impersonatorId ?? null},${download ? "DOWNLOAD PIAGAM" : "PREVIEW PIAGAM"})`);
-  return new Response(Buffer.from(await pdf.save()), {
+  return new Response(pdf, {
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `${download ? "attachment" : "inline"}; filename="piagam-${match.data}.pdf"`,

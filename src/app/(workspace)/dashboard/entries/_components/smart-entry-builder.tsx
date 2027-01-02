@@ -1,8 +1,7 @@
 "use client";
 
-import { useActionState, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, Edit3, Lock, Receipt, Trash2 } from "lucide-react";
-import type { ActionState } from "@/actions/auth-actions";
 import {
   checkoutAthleteBatchAction,
   createCompetitionEntryAction,
@@ -24,6 +23,7 @@ import {
   Select,
 } from "@/components/ui";
 import { Dialog } from "@/components/ui/dialog";
+import { useForm } from "../../_components/use-form";
 import {
   type AthleteSummaryDTO,
   type CompetitionClassDTO,
@@ -45,8 +45,6 @@ export interface RegisteredEntryViewDTO {
   status: "DRAFT" | "AWAITING_PAYMENT" | "PAID_LOCKED" | "DISQUALIFIED";
   invoiceNumber: string | null;
 }
-
-const initialState: ActionState = {};
 
 const DISCIPLINE_TABS = [
   { value: "ALL", label: "Semua" },
@@ -78,18 +76,9 @@ export function SmartEntryBuilder({
     useState<RegisteredEntryViewDTO | null>(null);
   const [revisionQuery, setRevisionQuery] = useState("");
 
-  const [entryState, createEntryFormAction, entryPending] = useActionState(
-    createCompetitionEntryAction,
-    initialState,
-  );
-  const [checkoutState, checkoutFormAction, checkoutPending] = useActionState(
-    checkoutAthleteBatchAction,
-    initialState,
-  );
-  const [revisionState, revisionFormAction, revisionPending] = useActionState(
-    requestPaidRevisionAction,
-    initialState,
-  );
+  const entryForm = useForm(createCompetitionEntryAction);
+  const checkoutForm = useForm(checkoutAthleteBatchAction);
+  const revisionForm = useForm(requestPaidRevisionAction);
 
   const selectedAthletes = useMemo(
     () => athletes.filter((a) => selectedAthleteIds.includes(a.id)),
@@ -161,19 +150,19 @@ export function SmartEntryBuilder({
           </label>
         </div>
 
-        {entryState.error && (
+        {entryForm.state.error && (
           <InfoBanner tone="danger" role="alert">
-            {entryState.error}
+            {entryForm.state.error}
           </InfoBanner>
         )}
-        {entryState.success && (
+        {entryForm.state.success && (
           <InfoBanner tone="success" role="status">
-            {entryState.success}
+            {entryForm.state.success}
           </InfoBanner>
         )}
 
         <form
-          action={createEntryFormAction}
+          onSubmit={entryForm.onSubmit}
           className="grid lg:grid-cols-12 gap-5"
         >
           {/* Step 1: Pilih Atlet */}
@@ -347,12 +336,12 @@ export function SmartEntryBuilder({
               <Button
                 type="submit"
                 disabled={
-                  entryPending ||
+                  entryForm.pending ||
                   !selectedClassId ||
                   selectedAthleteIds.length === 0
                 }
               >
-                {entryPending ? "Menambahkan…" : "+ Tambah ke Draf"}
+                {entryForm.pending ? "Menambahkan…" : "+ Tambah ke Draf"}
               </Button>
             </div>
           </div>
@@ -382,13 +371,13 @@ export function SmartEntryBuilder({
                 <strong>{draftEntries.length} nomor pertandingan</strong> senilai{" "}
                 <strong>{formatRupiah(draftTotal)}</strong>?
               </p>
-              <form action={checkoutFormAction} className="flex justify-end">
+              <form onSubmit={checkoutForm.onSubmit} className="flex justify-end">
                 {draftEntries.map((d) => (
                   <input key={d.id} type="hidden" name="entryIds" value={d.id} />
                 ))}
-                <Button type="submit" disabled={checkoutPending}>
+                <Button type="submit" disabled={checkoutForm.pending}>
                   <Receipt className="w-4 h-4" strokeWidth={1.75} />
-                  {checkoutPending ? "Membuat Tagihan…" : "Buat Invoice Batch"}
+                  {checkoutForm.pending ? "Membuat Tagihan…" : "Buat Invoice Batch"}
                 </Button>
               </form>
             </div>
@@ -396,14 +385,14 @@ export function SmartEntryBuilder({
         </div>
       )}
 
-      {(checkoutState.error || revisionState.error) && (
+      {(checkoutForm.state.error || revisionForm.state.error) && (
         <InfoBanner tone="danger" role="alert">
-          {checkoutState.error ?? revisionState.error}
+          {checkoutForm.state.error ?? revisionForm.state.error}
         </InfoBanner>
       )}
-      {(checkoutState.success || revisionState.success) && (
+      {(checkoutForm.state.success || revisionForm.state.success) && (
         <InfoBanner tone="success" role="status">
-          {checkoutState.success ?? revisionState.success}
+          {checkoutForm.state.success ?? revisionForm.state.success}
         </InfoBanner>
       )}
 
@@ -516,7 +505,7 @@ export function SmartEntryBuilder({
           subtitle={revisingEntry.classLabel}
           onClose={() => setRevisingEntry(null)}
         >
-          <form action={revisionFormAction} className="space-y-4">
+          <form onSubmit={revisionForm.onSubmit} className="space-y-4">
             <input type="hidden" name="entryId" value={revisingEntry.id} />
             <InfoBanner tone="warning">
               Perubahan kelas setelah status Lunas & Terkunci dikenakan biaya
@@ -564,8 +553,8 @@ export function SmartEntryBuilder({
               >
                 Batal
               </Button>
-              <Button type="submit" disabled={revisionPending}>
-                {revisionPending
+              <Button type="submit" disabled={revisionForm.pending}>
+                {revisionForm.pending
                   ? "Membuat Tiket…"
                   : `Buat Tiket Revisi (${formatRupiah(revisionFee)})`}
               </Button>

@@ -1,6 +1,3 @@
-import { Users, Contact, Wallet, Swords } from "lucide-react";
-import { PageHeader, Badge } from "@/components/ui";
-import { Metrics } from "@/components/ui/metrics";
 import Link from "next/link";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Lock } from "lucide-react";
@@ -8,15 +5,18 @@ import {
   InvoiceUploadCard,
   type InvoiceViewDTO,
 } from "./_components/invoice-upload-card";
+import { FileTag, ReviewTag, Tag } from "./_components/tag";
+import { TeamHeader } from "./_components/team-header";
+import { UploadDocument } from "./_components/upload-document";
 import {
-  athletes,
-  competitionEntries,
+  contingentProfiles,
   contingents,
   db,
   events,
   invoices,
 } from "@/db";
 import { requireSession } from "@/lib/auth";
+import { normalDuty, OFFICIAL_DUTIES } from "@/lib/officials";
 
 export default async function ContingentOverviewPage() {
   const session = await requireSession();
@@ -28,9 +28,9 @@ export default async function ContingentOverviewPage() {
   const [
     [event],
     [contingentInvoice],
-    athleteList,
-    entryList,
-    staffRows,
+    { rows: [totals] },
+    { rows: staff },
+    [profile],
   ] = await Promise.all([
     db.select().from(events).where(eq(events.id, contingent.eventId)),
     db
@@ -44,26 +44,106 @@ export default async function ContingentOverviewPage() {
       )
       .orderBy(desc(invoices.createdAt))
       .limit(1),
-    db
-      .select()
-      .from(athletes)
-      .where(eq(athletes.contingentId, contingent.id)),
-    db
-      .select()
-      .from(competitionEntries)
-      .where(eq(competitionEntries.contingentId, contingent.id)),
-    db.execute<{ total: number }>(
-      sql`select count(*)::int total from tournament.officials where team=${contingent.id}`,
+    db.execute<Record<string, number>>(sql`
+      with mine as (
+        select e.id,e.status,c.discipline from competition_entries e
+        join competition_classes c on c.id=e.competition_class_id
+        where e.contingent_id=${contingent.id}
+      ), places as (
+        select unnest(array['gold','silver','bronze','bronze']) medal,
+          unnest(array[gold_entry_id,silver_entry_id,bronze1_entry_id,bronze2_entry_id]) entry,
+          unnest(array[gold_team_name,silver_team_name,bronze1_team_name,bronze2_team_name]) team
+        from class_winners where event_id=${contingent.eventId} and published
+      ), medals as (
+        select medal from places where entry in (select id from mine) or (entry is null and team=${contingent.name})
+      )
+      select
+        (select count(*)::int from athletes where contingent_id=${contingent.id}) athletes,
+        (select count(distinct l.athlete_id)::int from mine m join competition_entry_athletes l on l.entry_id=m.id where m.discipline='KYORUGI') kyorugi,
+        (select count(distinct l.athlete_id)::int from mine m join competition_entry_athletes l on l.entry_id=m.id where m.discipline<>'KYORUGI') poomsae,
+        (select count(*)::int from mine where status='PAID_LOCKED') paid,
+        (select count(*)::int from mine where status='DRAFT') draft,
+        (select count(*)::int from medals where medal='gold') gold,
+        (select count(*)::int from medals where medal='silver') silver,
+        (select count(*)::int from medals where medal='bronze') bronze`),
+    db.execute<{ duty: string }>(
+      sql`select duty from tournament.officials where team=${contingent.id}`,
     ),
+    db
+      .select({ logoKey: contingentProfiles.logoKey })
+      .from(contingentProfiles)
+      .where(eq(contingentProfiles.ownerUserId, session.userId)),
   ]);
-  const [staff] = staffRows.rows;
-  const verifiedAthletes = athleteList.filter(
-    (a) => a.docStatus === "VERIFIED",
-  ).length;
-  const paidEntries = entryList.filter(
-    (e) => e.status === "PAID_LOCKED",
-  ).length;
-  const draftEntries = entryList.filter((e) => e.status === "DRAFT").length;
+  const unlocked = contingent.status === "UNLOCKED";
+  const duties = OFFICIAL_DUTIES.flatMap((duty) => {
+    const count = staff.filter((s) => normalDuty(s.duty) === duty).length;
+    return count ? [`${count} ${duty}`] : [];
+  });
+  const medals = (
+    [
+      [totals.gold, "Emas"],
+      [totals.silver, "Perak"],
+      [totals.bronze, "Perunggu"],
+    ] as const
+  ).filter(([count]) => count);
+  const metrics = [
+    [
+      "Total Atlet Tim",
+      totals.athletes,
+      `${totals.kyorugi} Kyorugi · ${totals.poomsae} Poomsae`,
+      "/dashboard/athletes",
+      "#20324a",
+    ],
+    [
+      "Coach & Official",
+      staff.length,
+      duties.join(" · ") || "Belum ada data",
+      "/dashboard/officials",
+      "#1d4ed8",
+    ],
+    [
+      "Nomor Lunas (PAID_LOCKED)",
+      totals.paid,
+      `${totals.draft} nomor masih Draft`,
+      "/dashboard/entries",
+      "#16a34a",
+    ],
+    [
+      "Perolehan Medali",
+      totals.gold + totals.silver + totals.bronze,
+      medals.length
+        ? `${medals.map(([count, name]) => `${count} ${name}`).join(" · ")} (Live)`
+        : "Belum ada medali",
+      "/dashboard/schedule",
+      "#d97706",
+    ],
+  ] as const;
+  const documents = [
+    {
+      kind: "statement",
+      title: "Surat Pernyataan Kontingen",
+      hint: "Ditandatangani manajer di atas materai · PDF maksimal 2 MB",
+      fileKey: contingent.statementLetterKey,
+      status: contingent.statementDocStatus,
+      accept: "application/pdf",
+    },
+    {
+      kind: "recommendation",
+      title: "Surat Rekomendasi Pengcab / Dojang",
+      hint: "Format PDF maksimal 2 MB",
+      fileKey: contingent.recommendationLetterKey,
+      status: contingent.recommendationDocStatus,
+      accept: "application/pdf",
+    },
+    {
+      kind: "logo",
+      title: "Logo Kontingen (PNG Transparan)",
+      hint: "Untuk tampilan bagan & layar arena · maksimal 2 MB",
+      fileKey: contingent.logoKey ?? profile?.logoKey,
+      status: null,
+      accept: "image/png",
+    },
+  ] as const;
 
   const invoiceDto: InvoiceViewDTO | null = contingentInvoice
     ? {
@@ -80,24 +160,27 @@ export default async function ContingentOverviewPage() {
     : null;
 
   return (
-    <div className="space-y-6">
-      <PageHeader
+    <div className="team-page">
+      <TeamHeader
         title={
-          contingent.status === "UNLOCKED"
-            ? "Statistik & Data Tim"
-            : "Pembayaran & Verifikasi Kontingen"
+          unlocked ? "Statistik & Data Tim" : "Pembayaran & Verifikasi Kontingen"
         }
-        description={`${contingent.name} · ${event.name} · ${event.eventDateLabel}`}
-        actions={
-          <Badge
-            variant={contingent.status === "UNLOCKED" ? "success" : "warning"}
-          >
-            {contingent.status}
-          </Badge>
-        }
-      />
+        description={`Ringkasan keikutsertaan ${contingent.name} di ${event.name} dan kelengkapan berkas kontingen.`}
+      >
+        <Tag
+          tone={
+            unlocked ? "ok" : contingent.status === "LOCKED" ? "bad" : "wait"
+          }
+        >
+          {unlocked
+            ? "Diverifikasi"
+            : contingent.status === "LOCKED"
+              ? "Belum Lunas"
+              : "Perlu Verifikasi"}
+        </Tag>
+      </TeamHeader>
       {/* Lock Screen when NOT UNLOCKED */}
-      {contingent.status !== "UNLOCKED" ? (
+      {!unlocked ? (
         <div className="space-y-4">
           <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 flex items-start gap-3">
             <div className="w-9 h-9 rounded-md bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
@@ -129,91 +212,63 @@ export default async function ContingentOverviewPage() {
         </div>
       ) : (
         <>
-          <Metrics
-            items={[
-              [
-                "Total Atlet Tim",
-                athleteList.length,
-                `${verifiedAthletes} berkas terverifikasi`,
-                "/dashboard/athletes",
-                Users,
-              ],
-              [
-                "Coach & Official",
-                staff.total,
-                "Kelola ofisial tim",
-                "/dashboard/officials",
-                Contact,
-              ],
-              [
-                "Nomor Lunas",
-                paidEntries,
-                `${draftEntries} nomor masih draf`,
-                "/dashboard/entries",
-                Wallet,
-              ],
-              [
-                "Nomor Pertandingan",
-                entryList.length,
-                "Lihat jadwal tim",
-                "/dashboard/schedule",
-                Swords,
-              ],
-            ]}
-          />
-          <div className="grid items-start gap-5 lg:grid-cols-[2fr_1fr]">
-            <section className="panel space-y-4">
+          <div className="team-metrics">
+            {metrics.map(([label, count, detail, href, dot]) => (
+              <Link key={label} href={href} className="team-metric">
+                <span>
+                  {label}
+                  <i aria-hidden="true" style={{ background: dot }} />
+                </span>
+                <b>{count}</b>
+                <small>{detail}</small>
+              </Link>
+            ))}
+          </div>
+          <div className="team-overview">
+            <section className="team-card">
               <h2>Kelengkapan Berkas Kontingen</h2>
-              {[
-                [
-                  "Berkas Atlet",
-                  `${verifiedAthletes} dari ${athleteList.length} berkas terverifikasi`,
-                  "/dashboard/athletes",
-                ],
-                [
-                  "Kelas Pertandingan",
-                  `${draftEntries} nomor menunggu checkout`,
-                  "/dashboard/entries",
-                ],
-                [
-                  "Tagihan & Pembayaran",
-                  event.activeBatchName,
-                  "/dashboard/invoices",
-                ],
-              ].map(([title, detail, path]) => (
-                <div
-                  key={path}
-                  className="subpanel flex flex-wrap items-center justify-between gap-3"
-                >
+              {documents.map((doc) => (
+                <div key={doc.kind} className="doc-row">
                   <div>
-                    <strong>{title}</strong>
-                    <p className="muted text-xs tabular-nums">{detail}</p>
+                    <strong>{doc.title}</strong>
+                    <p>{doc.hint}</p>
                   </div>
-                  <Link href={path} className="btn-secondary">
-                    Kelola
-                  </Link>
+                  <div className="doc-actions">
+                    <FileTag fileKey={doc.fileKey} />
+                    {doc.status && <ReviewTag status={doc.status} />}
+                    <UploadDocument
+                      kind={doc.kind}
+                      accept={doc.accept}
+                      title={doc.title}
+                    />
+                  </div>
                 </div>
               ))}
+              {contingent.docAdminNote && (
+                <p className="doc-message is-error">
+                  Catatan panitia: {contingent.docAdminNote}
+                </p>
+              )}
             </section>
-            <section className="panel">
+            <section className="team-card">
               <h2>Profil Kontingen</h2>
-              <dl>
+              <dl className="team-profile">
                 {[
                   ["Nama Tim", contingent.name],
                   ["Kota / Kab.", contingent.city],
                   ["Manajer", contingent.managerName],
                   ["WhatsApp", contingent.managerWhatsapp],
-                  ["Status Akun", contingent.status],
+                  ["Status Akun", "UNLOCKED (Aktif)"],
                 ].map(([label, value]) => (
-                  <div
-                    key={label}
-                    className="flex flex-wrap justify-between gap-2 border-b py-3 text-xs"
-                  >
-                    <dt className="muted">{label}</dt>
+                  <div key={label}>
+                    <dt>{label}</dt>
                     <dd>{value}</dd>
                   </div>
                 ))}
               </dl>
+              <Link href="/dashboard/profile" className="btn-secondary">
+                Edit Profil Tim
+              </Link>
             </section>
           </div>
         </>

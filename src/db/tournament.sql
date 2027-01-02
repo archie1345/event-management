@@ -209,6 +209,8 @@ begin
  elsif tg_table_name='athletes' then
    oldj:=oldj-array['photo_key','identity_doc_key','belt_cert_key','birth_date','birth_place'];
    newj:=newj-array['photo_key','identity_doc_key','belt_cert_key','birth_date','birth_place'];
+ elsif tg_table_name='officials' then
+   oldj:=oldj-array['phone','photo_key','cert_key']; newj:=newj-array['phone','photo_key','cert_key'];
  end if;
  if imp_id is not null and newj is not null then
    newj := jsonb_set(newj, '{_impersonated_by}', to_jsonb(imp_id::text), true);

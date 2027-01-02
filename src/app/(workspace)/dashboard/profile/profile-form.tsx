@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
 import { Button, Card, InfoBanner } from "@/components/ui";
 import type { contingentProfiles } from "@/db";
+import { useForm } from "../_components/use-form";
 import { saveProfile } from "./actions";
 
 const fields = [
@@ -21,10 +21,10 @@ type Profile = Pick<
 >;
 
 export function ProfileForm({ profile }: { profile: Partial<Profile> }) {
-  const [state, action, pending] = useActionState(saveProfile, {});
+  const { state, pending, onSubmit } = useForm(saveProfile);
   return (
     <Card>
-      <form action={action} className="grid gap-4 sm:grid-cols-2">
+      <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-3 sm:col-span-2">
           {state.error && (
             <InfoBanner tone="danger" role="alert">

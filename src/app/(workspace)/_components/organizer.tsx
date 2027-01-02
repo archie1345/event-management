@@ -149,41 +149,52 @@ export function Organizer({
 
   const groups: readonly NavGroup[] = team
     ? [
-        [LayoutDashboard, "Statistik & Data Tim", "Team Overview", home, []],
+        [BarChart3, "Statistik & Data Tim", "Team Overview", home, []],
         [
-          Users,
-          "Data & Berkas Atlet",
-          "Athletes & Docs",
-          "/dashboard/athletes",
-          [],
+          ClipboardList,
+          "Pendaftaran",
+          "Registration",
+          "/dashboard/entries",
+          [
+            ["Kelas & Checkout", "Classes & Checkout", "/dashboard/entries"],
+            [
+              "Pembayaran & Tagihan",
+              "Payments & Invoices",
+              "/dashboard/invoices",
+            ],
+          ],
         ],
         [
           Users,
-          "Coach & Official",
-          "Coaches & Officials",
-          "/dashboard/officials",
-          [],
+          "Atlet & Coach",
+          "Athletes & Coaches",
+          "/dashboard/athletes",
+          [
+            ["Data & Berkas Atlet", "Athletes & Docs", "/dashboard/athletes"],
+            [
+              "Data Coach & Official",
+              "Coaches & Officials",
+              "/dashboard/officials",
+            ],
+            [
+              "Mutasi Atlet",
+              "Athlete Transfers",
+              "/dashboard/athletes?tab=transfer",
+            ],
+          ],
         ],
         [
           CalendarDays,
-          "Jadwal Pertandingan",
-          "Match Schedule",
+          "Pertandingan",
+          "Matches",
           "/dashboard/schedule",
-          [],
-        ],
-        [
-          Trophy,
-          "Kelas & Checkout",
-          "Classes & Checkout",
-          "/dashboard/entries",
-          [],
-        ],
-        [
-          Receipt,
-          "Pembayaran & Tagihan",
-          "Payments & Invoices",
-          "/dashboard/invoices",
-          [],
+          [
+            [
+              "Jadwal Pertandingan Tim",
+              "Team Match Schedule",
+              "/dashboard/schedule",
+            ],
+          ],
         ],
         [Users, "Profil Kontingen", "Team Profile", "/dashboard/profile", []],
       ]
@@ -323,6 +334,13 @@ export function Organizer({
         ],
       ];
 
+  // Sebelum pembayaran kontingen disetujui, menu ini belum bisa dibuka.
+  const barred = (route: string) =>
+    team &&
+    !!contingent?.status &&
+    contingent.status !== "UNLOCKED" &&
+    /^\/dashboard\/(athletes|entries|officials|schedule)/.test(route);
+
   const tab = params.get("tab");
   const view = params.get("view");
   const current =
@@ -334,7 +352,9 @@ export function Organizer({
             path.startsWith("/admin/templates/")) &&
           view
         ? `?view=${view}`
-        : "");
+        : path === "/dashboard/athletes" && tab === "transfer"
+          ? "?tab=transfer"
+          : "");
 
   const currentItem = groups
     .flatMap((group) => group[4])
@@ -545,15 +565,7 @@ export function Organizer({
                 items.some((x) => x[2] === current) ||
                 (route === "/admin/athletes" &&
                   path.startsWith("/admin/athletes/"));
-            if (
-              team &&
-              contingent?.status &&
-              contingent.status !== "UNLOCKED" &&
-              (route === "/dashboard/athletes" ||
-                route === "/dashboard/entries" ||
-                route === "/dashboard/officials" ||
-                route === "/dashboard/schedule")
-            ) {
+            if (items.length ? items.every((x) => barred(x[2])) : barred(route)) {
               return (
                 <div
                   className="nav-locked"
@@ -602,15 +614,17 @@ export function Organizer({
                   <div className="flyout-head" aria-hidden="true">
                     {title}
                   </div>
-                  {items.map(([a, b, r]) => (
-                    <Link
-                      key={r}
-                      href={href(r)}
-                      aria-current={current === r ? "page" : undefined}
-                    >
-                      {t(a, b)}
-                    </Link>
-                  ))}
+                  {items
+                    .filter((x) => !barred(x[2]))
+                    .map(([a, b, r]) => (
+                      <Link
+                        key={r}
+                        href={href(r)}
+                        aria-current={current === r ? "page" : undefined}
+                      >
+                        {t(a, b)}
+                      </Link>
+                    ))}
                 </div>
               </details>
             );

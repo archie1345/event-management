@@ -131,6 +131,39 @@ export async function verifyAthleteDocsAction(formData: FormData) {
   });
 }
 
+/** Setujui atau tolak surat kontingen dan berkas coach/official. */
+export async function verifyTeamDocumentAction(formData: FormData) {
+  const staff = await requireStaffSession();
+  check(allowed(staff.role, "verify"), "Akses ditolak.");
+  await change(staff, formData, async (tx) => {
+    const id = String(formData.get("recordId") ?? "");
+    const kind = String(formData.get("kind") ?? "");
+    const fileKey = String(formData.get("fileKey") ?? "");
+    const decision = String(formData.get("decision") ?? "");
+    const reject = decision === "REJECTED";
+    const note = reject
+      ? String(formData.get("note") ?? "").trim() ||
+        "Berkas kurang jelas / tidak sesuai."
+      : null;
+    check(reject || decision === "VERIFIED", "Keputusan tidak dikenal.");
+    // fileKey memastikan yang disetujui adalah berkas yang dilihat panitia.
+    const updated = await tx.execute(
+      kind === "official"
+        ? sql`update tournament.officials set doc_status=${decision},doc_note=${note}
+            where id::text=${id} and concat_ws(',',photo_key,cert_key)=${fileKey} and doc_status<>'INCOMPLETE'`
+        : kind === "statement"
+          ? sql`update contingents set statement_doc_status=${decision}::document_status,doc_admin_note=${note}
+              where id::text=${id} and statement_letter_key=${fileKey}`
+          : sql`update contingents set recommendation_doc_status=${decision}::document_status,doc_admin_note=${note}
+              where id::text=${id} and recommendation_letter_key=${fileKey}`,
+    );
+    check(updated.rowCount, "Berkas sudah berubah. Muat ulang halaman.");
+    revalidatePath("/admin");
+    revalidatePath("/dashboard");
+    revalidatePath("/dashboard/officials");
+  });
+}
+
 export async function recordWeighInAction(formData: FormData) {
   const staff = await requireStaffSession();
   await change(staff, formData, async (db) => {

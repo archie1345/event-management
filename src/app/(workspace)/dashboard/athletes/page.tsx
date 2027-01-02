@@ -1,16 +1,18 @@
-import LiveWorkspace from "../../admin/live/_components/workspace";
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
-import { ExternalLink } from "lucide-react";
-import { Badge, Card, DataTable, EmptyState, PageHeader } from "@/components/ui";
-import { Dialog } from "@/components/ui/dialog";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
+import LiveWorkspace from "../../admin/live/_components/workspace";
+import { AthletesBoard } from "./_components/athletes-board";
+import type { TeamEntry } from "./_components/athlete-modals";
 import {
-  CreateAthleteForm,
-  UpdateAthleteDocsInline,
-} from "./_components/athlete-form";
-import { athletes, contingents, db } from "@/db";
+  athletes,
+  competitionClasses,
+  competitionEntries,
+  contingents,
+  db,
+  events,
+} from "@/db";
 import { requireSession } from "@/lib/auth";
+import { registrationIsOpen } from "@/lib/event-registration";
 
 export default async function ContingentAthletesPage({
   searchParams,
@@ -18,189 +20,84 @@ export default async function ContingentAthletesPage({
   searchParams: Promise<Record<string, string>>;
 }) {
   const session = await requireSession();
-  if (session.role !== "KONTINGEN" || !session.contingentId) redirect("/dashboard");
-  const { tab } = await searchParams;
-  if (tab === "transfer") return <LiveWorkspace searchParams={searchParams} transferOnly />;
-  const { q = "" } = await searchParams;
+  if (session.role !== "KONTINGEN" || !session.contingentId)
+    redirect("/dashboard");
+  const { tab, q = "" } = await searchParams;
+  if (tab === "transfer")
+    return <LiveWorkspace searchParams={searchParams} transferOnly />;
+
   const [contingent] = await db
     .select()
     .from(contingents)
-    .where(eq(contingents.id, session.contingentId!));
+    .where(eq(contingents.id, session.contingentId));
+  if (!contingent || contingent.status !== "UNLOCKED") redirect("/dashboard");
 
-  if (!contingent || contingent.status !== "UNLOCKED") {
-    redirect("/dashboard");
-  }
-
-  const athleteList = await db
-    .select()
-    .from(athletes)
-    .where(eq(athletes.contingentId, contingent.id))
-    .orderBy(desc(athletes.createdAt));
-
-  const needle = q.trim().toLowerCase();
-  const filtered = needle
-    ? athleteList.filter((a) =>
-        [a.fullName, a.birthPlace, a.beltRank, a.docStatus]
-          .join(" ")
-          .toLowerCase()
-          .includes(needle),
+  const [[event], athleteRows, classes, entries] = await Promise.all([
+    db
+      .select({ open: registrationIsOpen, revisionFee: events.revisionFee })
+      .from(events)
+      .where(eq(events.id, contingent.eventId)),
+    db
+      .select({
+        id: athletes.id,
+        fullName: athletes.fullName,
+        gender: athletes.gender,
+        birthPlace: athletes.birthPlace,
+        birthDate: athletes.birthDate,
+        weightKg: athletes.weightKg,
+        heightCm: athletes.heightCm,
+        beltRank: athletes.beltRank,
+        photoKey: athletes.photoKey,
+        identityDocKey: athletes.identityDocKey,
+        beltCertKey: athletes.beltCertKey,
+        docStatus: athletes.docStatus,
+        docAdminNote: athletes.docAdminNote,
+      })
+      .from(athletes)
+      .where(eq(athletes.contingentId, contingent.id))
+      .orderBy(desc(athletes.createdAt), athletes.id),
+    db
+      .select()
+      .from(competitionClasses)
+      .where(
+        and(
+          eq(competitionClasses.eventId, contingent.eventId),
+          eq(competitionClasses.isActive, true),
+        ),
       )
-    : athleteList;
+      .orderBy(asc(competitionClasses.code)),
+    db
+      .select({
+        id: competitionEntries.id,
+        classId: competitionEntries.competitionClassId,
+        classLabel: competitionClasses.searchLabel,
+        teamName: competitionEntries.teamName,
+        fee: competitionEntries.calculatedFee,
+        status: competitionEntries.status,
+        athleteIds: sql<string[]>`array(
+          select l.athlete_id::text from competition_entry_athletes l
+          where l.entry_id=${competitionEntries.id})`,
+        revising: sql<boolean>`exists(
+          select from revision_requests r where r.entry_id=${competitionEntries.id}
+          and r.status in ('AWAITING_PAYMENT','WAITING_CONFIRMATION'))`,
+      })
+      .from(competitionEntries)
+      .innerJoin(
+        competitionClasses,
+        eq(competitionClasses.id, competitionEntries.competitionClassId),
+      )
+      .where(eq(competitionEntries.contingentId, contingent.id))
+      .orderBy(desc(competitionEntries.createdAt), competitionEntries.id),
+  ]);
 
   return (
-    <div className="space-y-5">
-      <Link className="btn-secondary" href="/dashboard/athletes?tab=transfer">Mutasi Atlet</Link>
-      <PageHeader
-        title="Data & Berkas Atlet"
-        description={`Daftarkan atlet dan kelola dokumen persyaratan (${athleteList.length} atlet terdaftar).`}
-        actions={
-          <>
-            <Link className="btn-secondary" href="/dashboard/entries">
-              Kelas & Checkout
-            </Link>
-            <Dialog
-              label="+ Tambah Atlet"
-              title="Tambah Atlet Baru"
-              closeOnSubmit={false}
-            >
-              <CreateAthleteForm />
-            </Dialog>
-          </>
-        }
-      />
-
-      <Card>
-        <form className="tools mb-4">
-          <label>
-            <input
-              type="search"
-              name="q"
-              defaultValue={q}
-              aria-label="Cari atlet"
-              placeholder="Cari nama atlet, kota lahir, atau sabuk…"
-            />
-          </label>
-          <button type="submit" className="primary">
-            Cari
-          </button>
-          {q && (
-            <Link className="btn-secondary" href="/dashboard/athletes">
-              Reset
-            </Link>
-          )}
-        </form>
-
-        {filtered.length === 0 ? (
-          <EmptyState
-            message={
-              q
-                ? "Tidak ada atlet yang sesuai dengan pencarian."
-                : "Belum ada atlet terdaftar. Klik + Tambah Atlet untuk memulai."
-            }
-          />
-        ) : (
-          <DataTable
-            headers={[
-              "Nama Atlet",
-              "Gender",
-              "TTL",
-              "Fisik & Sabuk",
-              "Berkas Dokumen",
-              "Status",
-              "Aksi",
-            ]}
-          >
-            {filtered.map((ath) => (
-              <tr key={ath.id}>
-                <td>
-                  <strong>{ath.fullName}</strong>
-                  {ath.docAdminNote && (
-                    <p className="text-xs text-red-700 mt-0.5">
-                      Catatan: {ath.docAdminNote}
-                    </p>
-                  )}
-                </td>
-                <td>{ath.gender === "M" ? "Putra (M)" : "Putri (F)"}</td>
-                <td className="text-xs tabular-nums">
-                  {ath.birthPlace}, {ath.birthDate}
-                </td>
-                <td className="text-xs tabular-nums">
-                  <strong>{ath.weightKg} kg</strong> · {ath.heightCm} cm
-                  <div className="muted">{ath.beltRank}</div>
-                </td>
-                <td>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    {ath.photoKey ? (
-                      <a
-                        href={`/api/files/${ath.photoKey}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 accent"
-                      >
-                        Foto <ExternalLink className="w-3 h-3" />
-                      </a>
-                    ) : (
-                      <span className="muted">Foto —</span>
-                    )}
-                    {ath.identityDocKey ? (
-                      <a
-                        href={`/api/files/${ath.identityDocKey}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 accent"
-                      >
-                        Akta/KK <ExternalLink className="w-3 h-3" />
-                      </a>
-                    ) : (
-                      <span className="muted">Akta/KK —</span>
-                    )}
-                    {ath.beltCertKey ? (
-                      <a
-                        href={`/api/files/${ath.beltCertKey}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 accent"
-                      >
-                        Sabuk <ExternalLink className="w-3 h-3" />
-                      </a>
-                    ) : (
-                      <span className="muted">Sabuk —</span>
-                    )}
-                  </div>
-                </td>
-                <td>
-                  <Badge
-                    variant={
-                      ath.docStatus === "VERIFIED"
-                        ? "success"
-                        : ath.docStatus === "PENDING"
-                          ? "warning"
-                          : ath.docStatus === "REJECTED"
-                            ? "danger"
-                            : "neutral"
-                    }
-                  >
-                    {ath.docStatus === "VERIFIED"
-                      ? "Berkas Valid"
-                      : ath.docStatus === "PENDING"
-                        ? "Menunggu Cek"
-                        : ath.docStatus === "REJECTED"
-                          ? "Ditolak"
-                          : "Belum Lengkap"}
-                  </Badge>
-                </td>
-                <td>
-                  {ath.docStatus !== "VERIFIED" ? (
-                    <UpdateAthleteDocsInline athleteId={ath.id} />
-                  ) : (
-                    <span className="text-xs muted">Terverifikasi</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </DataTable>
-        )}
-      </Card>
-    </div>
+    <AthletesBoard
+      athletes={athleteRows}
+      entries={entries satisfies TeamEntry[]}
+      classes={classes}
+      revisionFee={event.revisionFee}
+      open={event.open || contingent.adminOverrideOpen}
+      initialQuery={q}
+    />
   );
 }

@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { contingentProfiles } from "@/db";
+import { and, eq } from "drizzle-orm";
+import { contingentProfiles, contingents } from "@/db";
 import { requireSession } from "@/lib/auth";
 import { uploadFileToMinio } from "@/lib/storage";
 import { change, check, userError } from "@/lib/tournament";
@@ -62,6 +63,16 @@ export async function saveProfile(
           target: contingentProfiles.ownerUserId,
           set: data,
         });
+      if (logoKey && session.contingentId)
+        await tx
+          .update(contingents)
+          .set({ logoKey })
+          .where(
+            and(
+              eq(contingents.id, session.contingentId),
+              eq(contingents.ownerUserId, session.userId),
+            ),
+          );
     });
     revalidatePath("/dashboard/profile");
     return { success: "Profil kontingen disimpan." };

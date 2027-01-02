@@ -1,5 +1,5 @@
 "use server";
-import { change, check, userError, type Tx } from "@/lib/tournament";
+import { change, check, userError, validDay, type Tx } from "@/lib/tournament";
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -8,6 +8,7 @@ import {
   competitionClasses,
   competitionEntries,
   competitionEntryAthletes,
+  contingentProfiles,
   contingents,
   db,
   events,
@@ -18,6 +19,7 @@ import { requireSession } from "@/lib/auth";
 import { uploadFileToMinio } from "@/lib/storage";
 import { registrationIsOpen } from "@/lib/event-registration";
 import { calculateEntryFee, checkClassEligibility } from "@/lib/taekwondo";
+import { OFFICIAL_DUTIES, needsLicence } from "@/lib/officials";
 import type { ActionState } from "./auth-actions";
 
 async function requireContingentOwner() {
@@ -37,13 +39,98 @@ async function requireContingentOwner() {
   return { session, contingent: ctg };
 }
 
-async function requireOpenRegistration(tx: Tx, contingent: typeof contingents.$inferSelect) {
+async function requireOpenRegistration(tx: Tx, contingent: Contingent) {
   const result = await tx.execute<{ allowed: boolean }>(sql`
     select (${registrationIsOpen} or c.admin_override_open) and c.status='UNLOCKED' as allowed
     from events join contingents c on c.event_id=events.id
     where events.id=${contingent.eventId} and c.id=${contingent.id}
     for update of events, c`);
   check(result.rows[0]?.allowed, "Pendaftaran ditutup. Hubungi admin untuk membuka akses.");
+}
+
+type Contingent = typeof contingents.$inferSelect;
+const MAX_LETTER_BYTES = 2 * 1024 * 1024;
+
+const attached = (value: FormDataEntryValue | null): value is File =>
+  value instanceof File && value.size > 0;
+
+function readBiodata(formData: FormData) {
+  const text = (key: string) => String(formData.get(key) ?? "").trim();
+  const data = {
+    fullName: text("fullName"),
+    gender: text("gender") as "M" | "F",
+    birthPlace: text("birthPlace"),
+    birthDate: text("birthDate"),
+    beltRank: text("beltRank"),
+    weightKg: Number(text("weightKg")),
+    heightCm: Number(text("heightCm")),
+  };
+  check(
+    data.fullName &&
+      (data.gender === "M" || data.gender === "F") &&
+      data.birthPlace &&
+      validDay(data.birthDate) &&
+      data.beltRank &&
+      data.weightKg > 0 &&
+      data.heightCm > 0,
+    "Mohon lengkapi seluruh biodata atlet dengan benar.",
+  );
+  return data;
+}
+
+/** Buat pendaftaran kelas berstatus Draft. Melempar Error bila syarat tidak terpenuhi. */
+async function addDraftEntry(
+  tx: Tx,
+  contingent: Contingent,
+  classId: string,
+  athleteIds: string[],
+  teamName: string | null,
+) {
+  const [cls] = await tx
+    .select()
+    .from(competitionClasses)
+    .where(eq(competitionClasses.id, classId));
+  check(
+    cls && cls.eventId === contingent.eventId && cls.isActive,
+    "Kelas pertandingan tidak ditemukan atau tidak aktif.",
+  );
+  check(
+    athleteIds.length >= cls.minAthletes &&
+      athleteIds.length <= cls.maxAthletes,
+    `Kelas ${cls.searchLabel} membutuhkan ${cls.minAthletes} atlet (dipilih: ${athleteIds.length}).`,
+  );
+  const members = await tx
+    .select()
+    .from(athletes)
+    .where(
+      and(
+        eq(athletes.contingentId, contingent.id),
+        inArray(athletes.id, athleteIds),
+      ),
+    );
+  check(
+    members.length === athleteIds.length,
+    "Data atlet tidak valid untuk kontingen ini.",
+  );
+  const eligibility = checkClassEligibility(cls, members);
+  check(
+    eligibility.eligible,
+    `Tidak memenuhi syarat kelas: ${eligibility.reason}`,
+  );
+  const [entry] = await tx
+    .insert(competitionEntries)
+    .values({
+      contingentId: contingent.id,
+      competitionClassId: cls.id,
+      teamName,
+      calculatedFee: calculateEntryFee(cls, members.length),
+      status: "DRAFT",
+    })
+    .returning();
+  await tx
+    .insert(competitionEntryAthletes)
+    .values(members.map((ath) => ({ entryId: entry.id, athleteId: ath.id })));
+  return cls;
 }
 
 /**
@@ -149,27 +236,8 @@ export async function createAthleteAction(
         };
       }
 
-      const fullName = String(formData.get("fullName") ?? "").trim();
-      const gender = String(formData.get("gender") ?? "") as "M" | "F";
-      const birthPlace = String(formData.get("birthPlace") ?? "").trim();
-      const birthDate = String(formData.get("birthDate") ?? "").trim();
-      const beltRank = String(formData.get("beltRank") ?? "").trim();
-      const weightKg = Number(formData.get("weightKg"));
-      const heightCm = Number(formData.get("heightCm"));
-
-      if (
-        !fullName ||
-        (gender !== "M" && gender !== "F") ||
-        !birthPlace ||
-        !birthDate ||
-        !beltRank ||
-        !Number.isFinite(weightKg) ||
-        weightKg <= 0 ||
-        !Number.isFinite(heightCm) ||
-        heightCm <= 0
-      ) {
-        return { error: "Mohon lengkapi seluruh biodata atlet dengan benar." };
-      }
+      const biodata = readBiodata(formData);
+      const classId = String(formData.get("competitionClassId") ?? "");
 
       const photoFile = formData.get("photoFile");
       const identityFile = formData.get("identityFile");
@@ -197,26 +265,25 @@ export async function createAthleteAction(
         photoKey && identityDocKey && beltCertKey,
       );
 
-      await db.insert(athletes).values({
+      const [athlete] = await db.insert(athletes).values({
         contingentId: contingent.id,
-        fullName,
-        gender,
-        birthPlace,
-        birthDate,
-        beltRank,
-        weightKg,
-        heightCm,
+        ...biodata,
         photoKey,
         identityDocKey,
         beltCertKey,
         docStatus: allDocsUploaded ? "PENDING" : "INCOMPLETE",
-      });
+      }).returning();
+      const cls = classId
+        ? await addDraftEntry(db, contingent, classId, [athlete.id], null)
+        : null;
 
       revalidatePath("/dashboard");
       revalidatePath("/dashboard/athletes");
       revalidatePath("/dashboard/entries");
       return {
-        success: `Atlet ${fullName} berhasil ditambahkan${
+        success: `Atlet ${biodata.fullName} berhasil ditambahkan${
+          cls ? ` ke ${cls.searchLabel} (Draft)` : ""
+        }${
           allDocsUploaded
             ? " dan berkas siap diverifikasi."
             : " (berkas belum lengkap, dapat disusulkan)."
@@ -252,6 +319,11 @@ export async function updateAthleteDocumentsAction(
 
       if (!ath) {
         return { error: "Atlet tidak ditemukan." };
+      }
+      if (ath.docStatus === "VERIFIED") {
+        return {
+          error: "Berkas sudah diverifikasi. Hubungi panitia untuk perubahan.",
+        };
       }
 
       const prefix = `contingents/${contingent.id}/athletes`;
@@ -322,68 +394,16 @@ export async function createCompetitionEntryAction(
         return { error: "Pilih atlet dan kelas pertandingan terlebih dahulu." };
       }
 
-      const [cls] = await db
-        .select()
-        .from(competitionClasses)
-        .where(eq(competitionClasses.id, competitionClassId));
-
-      if (!cls || cls.eventId !== contingent.eventId || !cls.isActive) {
-        return {
-          error: "Kelas pertandingan tidak ditemukan atau tidak aktif.",
-        };
-      }
-
-      if (
-        uniqueAthleteIds.length < cls.minAthletes ||
-        uniqueAthleteIds.length > cls.maxAthletes
-      ) {
-        return {
-          error: `Kelas ${cls.searchLabel} membutuhkan ${cls.minAthletes} atlet (dipilih: ${uniqueAthleteIds.length}).`,
-        };
-      }
-
-      const selectedAthletes = await db
-        .select()
-        .from(athletes)
-        .where(
-          and(
-            eq(athletes.contingentId, contingent.id),
-            inArray(athletes.id, uniqueAthleteIds),
-          ),
-        );
-
-      if (selectedAthletes.length !== uniqueAthleteIds.length) {
-        return { error: "Data atlet tidak valid untuk kontingen ini." };
-      }
-
-      const eligibility = checkClassEligibility(cls, selectedAthletes);
-      if (!eligibility.eligible) {
-        return {
-          error: `Tidak memenuhi syarat kelas: ${eligibility.reason}`,
-        };
-      }
-
-      const calculatedFee = calculateEntryFee(cls, selectedAthletes.length);
-
-      const [entry] = await db
-        .insert(competitionEntries)
-        .values({
-          contingentId: contingent.id,
-          competitionClassId: cls.id,
-          teamName,
-          calculatedFee,
-          status: "DRAFT",
-        })
-        .returning();
-
-      await db.insert(competitionEntryAthletes).values(
-        selectedAthletes.map((ath) => ({
-          entryId: entry.id,
-          athleteId: ath.id,
-        })),
+      const cls = await addDraftEntry(
+        db,
+        contingent,
+        competitionClassId,
+        uniqueAthleteIds,
+        teamName,
       );
 
       revalidatePath("/dashboard");
+      revalidatePath("/dashboard/athletes");
       revalidatePath("/dashboard/entries");
       revalidatePath("/dashboard/invoices");
       return {
@@ -483,6 +503,7 @@ export async function checkoutAthleteBatchAction(
         );
 
       revalidatePath("/dashboard");
+      revalidatePath("/dashboard/athletes");
       revalidatePath("/dashboard/entries");
       revalidatePath("/dashboard/invoices");
       return {
@@ -546,6 +567,28 @@ export async function requestPaidRevisionAction(
         .where(eq(competitionClasses.id, targetClassId));
       if (!target?.isActive || target.eventId !== contingent.eventId)
         return { error: "Kelas tujuan tidak valid." };
+      const open = await db.execute(sql`
+        select from revision_requests where entry_id=${entry.id}
+        and status in ('AWAITING_PAYMENT','WAITING_CONFIRMATION')`);
+      if (open.rowCount)
+        return { error: "Tiket pindah kelas untuk nomor ini masih diproses." };
+      const members = await db
+        .select({ athlete: athletes })
+        .from(competitionEntryAthletes)
+        .innerJoin(athletes, eq(athletes.id, competitionEntryAthletes.athleteId))
+        .where(eq(competitionEntryAthletes.entryId, entry.id));
+      const eligibility = checkClassEligibility(
+        target,
+        members.map(({ athlete }) => athlete),
+      );
+      if (
+        !eligibility.eligible ||
+        members.length < target.minAthletes ||
+        members.length > target.maxAthletes
+      )
+        return {
+          error: `Kelas tujuan tidak sesuai: ${eligibility.reason ?? `butuh ${target.minAthletes} atlet`}.`,
+        };
       const revisionFee = event?.revisionFee ?? 75000;
       const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
 
@@ -569,6 +612,7 @@ export async function requestPaidRevisionAction(
         status: "AWAITING_PAYMENT",
       });
 
+      revalidatePath("/dashboard/athletes");
       revalidatePath("/dashboard/entries");
       revalidatePath("/dashboard/invoices");
       return {
@@ -577,5 +621,284 @@ export async function requestPaidRevisionAction(
     });
   } catch (err) {
     return { error: userError(err, "Gagal mengajukan revisi.") };
+  }
+}
+
+/**
+ * Ubah biodata atlet (dan susulkan berkas) selama belum diverifikasi atau lunas.
+ */
+export async function updateAthleteAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  try {
+    const { contingent, session } = await requireContingentOwner();
+    return await change(session, formData, async (tx) => {
+      await requireOpenRegistration(tx, contingent);
+      const athleteId = String(formData.get("athleteId") ?? "");
+      const [ath] = await tx
+        .select()
+        .from(athletes)
+        .where(
+          and(
+            eq(athletes.id, athleteId),
+            eq(athletes.contingentId, contingent.id),
+          ),
+        );
+      check(ath, "Atlet tidak ditemukan.");
+      const entries = await tx
+        .select({ status: competitionEntries.status, cls: competitionClasses })
+        .from(competitionEntryAthletes)
+        .innerJoin(
+          competitionEntries,
+          eq(competitionEntries.id, competitionEntryAthletes.entryId),
+        )
+        .innerJoin(
+          competitionClasses,
+          eq(competitionClasses.id, competitionEntries.competitionClassId),
+        )
+        .where(eq(competitionEntryAthletes.athleteId, ath.id));
+      check(
+        ath.docStatus !== "VERIFIED" &&
+          entries.every((e) =>
+            ["DRAFT", "AWAITING_PAYMENT"].includes(e.status),
+          ),
+        "Data atlet sudah terkunci. Hubungi panitia untuk perubahan.",
+      );
+
+      const data = readBiodata(formData);
+      for (const { cls } of entries)
+        check(
+          cls.gender === "MIXED" || cls.gender === data.gender,
+          `Gender tidak sesuai dengan kelas ${cls.searchLabel}.`,
+        );
+
+      if (
+        data.fullName !== ath.fullName ||
+        data.birthDate !== ath.birthDate ||
+        data.gender !== ath.gender
+      ) {
+        // Identitas lintas event mengikuti nama, tanggal lahir, dan gender.
+        const moved = await tx.execute(sql`
+          update tournament.people p set fingerprint=
+            sha256(convert_to(lower(regexp_replace(trim(${data.fullName}),'\\s+',' ','g'))||'|'||${data.birthDate}||'|'||${data.gender},'UTF8'))::text
+          from tournament.roster r where r.athlete_id=${ath.id} and p.id=r.person
+          and not exists(select from tournament.roster o where o.person=p.id and o.athlete_id<>r.athlete_id)`)
+          .catch((error) => {
+            if (error?.cause?.code === "23505")
+              throw new Error(
+                "Nama dan tanggal lahir ini sudah tercatat untuk atlet lain. Hubungi panitia.",
+              );
+            throw error;
+          });
+        check(
+          moved.rowCount,
+          "Atlet ini tercatat di event lain. Hubungi panitia untuk mengubah identitas.",
+        );
+      }
+
+      const prefix = `contingents/${contingent.id}/athletes`;
+      const files = {
+        photoKey: ["photoFile", "photos"],
+        identityDocKey: ["identityFile", "identity"],
+        beltCertKey: ["beltCertFile", "belts"],
+      } as const;
+      const keys = {
+        photoKey: ath.photoKey,
+        identityDocKey: ath.identityDocKey,
+        beltCertKey: ath.beltCertKey,
+      };
+      let uploaded = false;
+      for (const key of Object.keys(files) as (keyof typeof files)[]) {
+        const file = formData.get(files[key][0]);
+        if (!attached(file)) continue;
+        keys[key] = await uploadFileToMinio(file, `${prefix}/${files[key][1]}`);
+        uploaded = true;
+      }
+      const complete = Object.values(keys).every(Boolean);
+      await tx
+        .update(athletes)
+        .set({
+          ...data,
+          ...keys,
+          ...(uploaded
+            ? {
+                docStatus: complete ? "PENDING" : "INCOMPLETE",
+                docAdminNote: null,
+              }
+            : {}),
+        })
+        .where(eq(athletes.id, ath.id));
+
+      revalidatePath("/dashboard");
+      revalidatePath("/dashboard/athletes");
+      revalidatePath("/dashboard/entries");
+      return { success: `Data ${data.fullName} berhasil disimpan.` };
+    });
+  } catch (err) {
+    return { error: userError(err, "Gagal menyimpan data atlet.") };
+  }
+}
+
+/** Unggah surat pernyataan, surat rekomendasi, atau logo kontingen. */
+export async function uploadContingentDocumentAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  try {
+    const { contingent, session } = await requireContingentOwner();
+    return await change(session, formData, async (tx) => {
+      const kind = String(formData.get("kind") ?? "");
+      const file = formData.get("file");
+      check(attached(file), "Pilih berkas terlebih dahulu.");
+      check(file.size <= MAX_LETTER_BYTES, "Ukuran berkas maksimal 2 MB.");
+      check(contingent.status === "UNLOCKED", "Kontingen masih terkunci.");
+
+      if (kind === "logo") {
+        check(file.type === "image/png", "Logo harus berformat PNG.");
+        const logoKey = await uploadFileToMinio(
+          file,
+          `profiles/${session.userId}`,
+        );
+        await tx
+          .update(contingents)
+          .set({ logoKey })
+          .where(eq(contingents.id, contingent.id));
+        await tx
+          .update(contingentProfiles)
+          .set({ logoKey, updatedAt: new Date() })
+          .where(eq(contingentProfiles.ownerUserId, session.userId));
+      } else {
+        check(
+          kind === "statement" || kind === "recommendation",
+          "Jenis berkas tidak dikenal.",
+        );
+        check(file.type === "application/pdf", "Surat harus berformat PDF.");
+        const key = await uploadFileToMinio(
+          file,
+          `contingents/${contingent.id}/letters`,
+        );
+        await tx
+          .update(contingents)
+          .set(
+            kind === "statement"
+              ? { statementLetterKey: key, statementDocStatus: "PENDING" }
+              : {
+                  recommendationLetterKey: key,
+                  recommendationDocStatus: "PENDING",
+                },
+          )
+          .where(eq(contingents.id, contingent.id));
+      }
+      revalidatePath("/dashboard");
+      return { success: "Berkas berhasil diunggah." };
+    });
+  } catch (err) {
+    return { error: userError(err, "Gagal mengunggah berkas.") };
+  }
+}
+
+/** Tambah atau ubah coach, official, dan manajer tim. */
+export async function saveOfficialAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  try {
+    const { contingent, session } = await requireContingentOwner();
+    return await change(session, formData, async (tx) => {
+      const id = String(formData.get("id") ?? "");
+      const name = String(formData.get("name") ?? "").trim();
+      const duty = String(formData.get("duty") ?? "");
+      const phone = String(formData.get("phone") ?? "").trim();
+      check(name && name.length <= 120, "Nama lengkap wajib diisi.");
+      check(
+        (OFFICIAL_DUTIES as readonly string[]).includes(duty),
+        "Pilih jabatan yang tersedia.",
+      );
+      check(
+        /^\+?[\d\s()-]{8,22}$/.test(phone),
+        "Periksa nomor WhatsApp. Contoh: 0812-3456-7890.",
+      );
+      check(contingent.status === "UNLOCKED", "Kontingen masih terkunci.");
+      if (!id) await requireOpenRegistration(tx, contingent);
+
+      const [old] = id
+        ? (
+            await tx.execute<{
+              name: string;
+              duty: string;
+              photo_key: string | null;
+              cert_key: string | null;
+              doc_status: string;
+            }>(sql`select name,duty,photo_key,cert_key,doc_status from tournament.officials
+              where id::text=${id} and team=${contingent.id} for update`)
+          ).rows
+        : [];
+      check(!id || old, "Data coach atau official tidak ditemukan.");
+
+      const photoFile = formData.get("photoFile");
+      const certFile = formData.get("certFile");
+      check(
+        !attached(photoFile) || photoFile.type.startsWith("image/"),
+        "Pas foto harus berformat JPG, PNG, atau WEBP.",
+      );
+      const prefix = `contingents/${contingent.id}/officials`;
+      const photoKey = attached(photoFile)
+        ? await uploadFileToMinio(photoFile, `${prefix}/photos`)
+        : (old?.photo_key ?? null);
+      const certKey = attached(certFile)
+        ? await uploadFileToMinio(certFile, `${prefix}/licences`)
+        : (old?.cert_key ?? null);
+
+      const unchanged =
+        old &&
+        old.name === name &&
+        old.duty === duty &&
+        old.photo_key === photoKey &&
+        old.cert_key === certKey;
+      const complete = Boolean(photoKey && (certKey || !needsLicence(duty)));
+      const status = unchanged
+        ? old.doc_status
+        : complete
+          ? "PENDING"
+          : "INCOMPLETE";
+
+      await tx.execute(
+        id
+          ? sql`update tournament.officials set name=${name},duty=${duty},phone=${phone},
+              photo_key=${photoKey},cert_key=${certKey},doc_status=${status},
+              doc_note=case when ${!!unchanged} then doc_note end
+              where id::text=${id} and team=${contingent.id}`
+          : sql`insert into tournament.officials(event_id,team,name,duty,phone,photo_key,cert_key,doc_status)
+              values(${contingent.eventId},${contingent.id},${name},${duty},${phone},${photoKey},${certKey},${status})`,
+      );
+      revalidatePath("/dashboard");
+      revalidatePath("/dashboard/officials");
+      return { success: `Data ${name} berhasil disimpan.` };
+    });
+  } catch (err) {
+    if ((err as { cause?: { code?: string } })?.cause?.code === "23505")
+      return { error: "Nama dengan jabatan ini sudah terdaftar." };
+    return { error: userError(err, "Data belum tersimpan.") };
+  }
+}
+
+export async function deleteOfficialAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  try {
+    const { contingent, session } = await requireContingentOwner();
+    return await change(session, formData, async (tx) => {
+      await requireOpenRegistration(tx, contingent);
+      const removed = await tx.execute(sql`delete from tournament.officials
+        where id::text=${String(formData.get("id") ?? "")} and team=${contingent.id}`);
+      check(removed.rowCount, "Data coach atau official tidak ditemukan.");
+      revalidatePath("/dashboard");
+      revalidatePath("/dashboard/officials");
+      return { success: "Data berhasil dihapus." };
+    });
+  } catch (err) {
+    return { error: userError(err, "Data belum terhapus.") };
   }
 }

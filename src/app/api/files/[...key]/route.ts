@@ -34,13 +34,16 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const linked = profileLogo
-    ? await db.execute(sql`select null::uuid as event_id from contingent_profiles where owner_user_id::text=${teamId} and logo_key=${objectKey}`)
+    ? await db.execute(sql`select null::uuid as event_id from contingent_profiles where owner_user_id::text=${teamId} and logo_key=${objectKey}
+      union all select event_id from contingents where owner_user_id::text=${teamId} and logo_key=${objectKey}`)
     : eventFile
     ? await db.execute(
         sql`select id as event_id from events where id::text=${teamId} and ${objectKey} in (proposal_key,poster_key,logo_key)`,
       )
     : await db.execute(sql`select event_id from contingents c where id::text=${teamId}
-    and (exists(select from athletes where contingent_id=c.id and ${objectKey} in(photo_key,identity_doc_key,belt_cert_key))
+    and (${objectKey} in (c.statement_letter_key,c.recommendation_letter_key)
+    or exists(select from tournament.officials where team=c.id and ${objectKey} in(photo_key,cert_key))
+    or exists(select from athletes where contingent_id=c.id and ${objectKey} in(photo_key,identity_doc_key,belt_cert_key))
     or exists(select from invoices where contingent_id=c.id and payment_proof_key=${objectKey}))`);
   if (!linked.rowCount)
     return NextResponse.json({ error: "Not found" }, { status: 404 });

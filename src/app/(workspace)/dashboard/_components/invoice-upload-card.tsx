@@ -1,6 +1,5 @@
 "use client";
 
-import { useActionState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -8,8 +7,8 @@ import {
   ExternalLink,
   Upload,
 } from "lucide-react";
-import type { ActionState } from "@/actions/auth-actions";
 import { uploadInvoiceProofAction } from "@/actions/contingent-actions";
+import { useForm } from "./use-form";
 import { Badge, Button, Card, FormField, InfoBanner, Input } from "@/components/ui";
 import { formatRupiah } from "@/lib/taekwondo";
 
@@ -25,8 +24,6 @@ export interface InvoiceViewDTO {
   createdAtLabel: string;
 }
 
-const initialState: ActionState = {};
-
 export function InvoiceUploadCard({
   invoice,
   bankInfo,
@@ -38,10 +35,7 @@ export function InvoiceUploadCard({
     bankAccountHolder: string;
   };
 }) {
-  const [state, formAction, pending] = useActionState(
-    uploadInvoiceProofAction,
-    initialState,
-  );
+  const { state, pending, onSubmit } = useForm(uploadInvoiceProofAction);
 
   const typeLabel =
     invoice.type === "CONTINGENT_REGISTRATION"
@@ -136,7 +130,7 @@ export function InvoiceUploadCard({
 
       {(invoice.status === "UNPAID" || invoice.status === "REJECTED") && (
         <form
-          action={formAction}
+          onSubmit={onSubmit}
           className="pt-4 border-t border-[var(--color-border)] grid sm:grid-cols-12 gap-3 items-end"
         >
           <input type="hidden" name="invoiceId" value={invoice.id} />

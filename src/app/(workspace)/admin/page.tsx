@@ -1,5 +1,6 @@
 import { Dialog } from "@/components/ui/dialog";
 import { changeTeamAccess } from "./_components/team-access";
+import { TeamDocuments, teamDocuments } from "./_components/team-documents";
 import { RegistrationControls } from "./_components/registration-controls";
 import { Wallet, FileCheck, Scale, Trophy, Users, UserRound, Swords } from "lucide-react";
 import { Metrics } from "@/components/ui/metrics";
@@ -58,6 +59,7 @@ export default async function Overview(props: Params) {
         group by c.id order by c.name,c.id limit 21 offset ${offset}`,
       )
     ).rows;
+    const documents = await teamDocuments(teams.slice(0, 20).map((t) => t.id));
     return (
       <section className="panel">
         <div className="page-head">
@@ -129,6 +131,7 @@ export default async function Overview(props: Params) {
                         >
                           Tagihan
                         </Link>
+                        <TeamDocuments team={t.name} documents={documents.filter((d) => d.team === t.id)} />
                         {staff.role === "ADMIN" && (
                           <Dialog title="Akses Pendaftaran Kontingen" label={t.admin_override_open ? "Tutup Akses" : "Buka Akses"} className="btn-secondary">
                             <form className="space-y-3" action={changeTeamAccess}>
