@@ -43,7 +43,8 @@ export async function ensureBucketExists(): Promise<void> {
 
 export async function uploadFileToMinio(
   file: File,
-  keyPrefix: string
+  keyPrefix: string,
+  allowSvg = false,
 ): Promise<string> {
   if (file.size === 0) {
     throw new Error("File kosong.");
@@ -52,7 +53,7 @@ export async function uploadFileToMinio(
     throw new Error("Ukuran file maksimal 5 MB.");
   }
 
-  const ext = ALLOWED_MIME_TYPES[file.type];
+  const ext = allowSvg && file.type === "image/svg+xml" ? "svg" : ALLOWED_MIME_TYPES[file.type];
   if (!ext) {
     throw new Error("Format file harus JPG, PNG, WEBP, atau PDF.");
   }

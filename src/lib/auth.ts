@@ -1,6 +1,9 @@
-import { db, users } from "@/db";
-import { eq } from "drizzle-orm";
-import { SignJWT, jwtVerify } from "jose";
+import { createHmac } from "node:crypto";
+import { cache } from "react";
+import { contingents, db, users } from "@/db";
+import { and, eq } from "drizzle-orm";
+import { SignJWT } from "jose/jwt/sign";
+import { jwtVerify } from "jose/jwt/verify";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
@@ -9,9 +12,11 @@ export type UserRole = typeof users.$inferSelect.role;
 export interface SessionPayload {
   userId: string;
   name: string;
-  email: string;
+  email: string | null;
   role: UserRole;
   contingentId?: string;
+  impersonatorId?: string;
+  impersonationExpiresAt?: number;
 }
 
 const SESSION_COOKIE_NAME = "tkd_session";
@@ -22,11 +27,32 @@ function getSecretKey(): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
-export async function createSessionCookie(payload: SessionPayload) {
-  const token = await new SignJWT({ ...payload })
+function sessionVersion(passwordHash: string) {
+  return createHmac("sha256", getSecretKey())
+    .update(passwordHash)
+    .digest("base64url");
+}
+
+export async function createSessionCookie(
+  payload: SessionPayload,
+  passwordHash: string,
+  remember = true,
+  impersonatorPasswordHash?: string,
+) {
+  if (payload.impersonatorId && !impersonatorPasswordHash)
+    throw new Error("Sesi penyamaran tidak valid.");
+  const token = await new SignJWT({
+    ...payload,
+    version: sessionVersion(passwordHash),
+    impersonatorVersion: impersonatorPasswordHash
+      ? sessionVersion(impersonatorPasswordHash)
+      : undefined,
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime(
+      payload.impersonatorId ? (payload.impersonationExpiresAt ?? "30m") : "7d",
+    )
     .sign(getSecretKey());
 
   const cookieStore = await cookies();
@@ -35,7 +61,7 @@ export async function createSessionCookie(payload: SessionPayload) {
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: remember ? 60 * 60 * 24 * 7 : undefined,
   });
 }
 
@@ -44,7 +70,7 @@ export async function clearSessionCookie() {
   cookieStore.delete(SESSION_COOKIE_NAME);
 }
 
-export async function getSession(): Promise<SessionPayload | null> {
+export const getSession = cache(async (): Promise<SessionPayload | null> => {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
@@ -57,6 +83,7 @@ export async function getSession(): Promise<SessionPayload | null> {
         suspended: users.suspended,
         email: users.email,
         name: users.name,
+        passwordHash: users.passwordHash,
       })
       .from(users)
       .where(eq(users.id, String(payload.userId)));
@@ -64,22 +91,56 @@ export async function getSession(): Promise<SessionPayload | null> {
       !current ||
       current.suspended ||
       current.role !== payload.role ||
-      current.email !== payload.email
+      current.email !== payload.email ||
+      payload.version !== sessionVersion(current.passwordHash)
     )
       return null;
+    const impersonatorId =
+      typeof payload.impersonatorId === "string"
+        ? payload.impersonatorId
+        : undefined;
+    if (impersonatorId) {
+      const [admin] = await db
+        .select({ passwordHash: users.passwordHash })
+        .from(users)
+        .where(
+          and(
+            eq(users.id, impersonatorId),
+            eq(users.role, "ADMIN"),
+            eq(users.suspended, false),
+          ),
+        );
+      if (
+        !admin ||
+        payload.impersonatorVersion !== sessionVersion(admin.passwordHash)
+      )
+        return null;
+    }
+    const [team] =
+      current.role === "KONTINGEN" && typeof payload.contingentId === "string"
+        ? await db
+            .select({ id: contingents.id })
+            .from(contingents)
+            .where(
+              and(
+                eq(contingents.id, payload.contingentId),
+                eq(contingents.ownerUserId, String(payload.userId)),
+              ),
+            )
+        : [];
     return {
       userId: String(payload.userId),
       name: current.name,
-      email: String(payload.email),
+      email: current.email,
       role: current.role,
-      contingentId: payload.contingentId
-        ? String(payload.contingentId)
-        : undefined,
+      contingentId: team?.id,
+      impersonatorId,
+      impersonationExpiresAt: impersonatorId ? payload.exp : undefined,
     };
   } catch {
     return null;
   }
-}
+});
 
 export async function requireSession(): Promise<SessionPayload> {
   const session = await getSession();

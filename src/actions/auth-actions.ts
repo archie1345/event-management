@@ -1,11 +1,14 @@
 "use server";
 
 import bcrypt from "bcryptjs";
-import { and, sql, desc, eq } from "drizzle-orm";
+import { and, sql, desc, eq, or } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { contingents, db, events, invoices, users } from "@/db";
+import { contingentProfiles, contingents, db, events, invoices, users } from "@/db";
 import { clearSessionCookie, createSessionCookie } from "@/lib/auth";
+
+import { registrationIsOpen } from "@/lib/event-registration";
+import { passwordSchema, usernameSchema } from "@/lib/account-validation";
 
 export interface ActionState {
   error?: string;
@@ -14,9 +17,11 @@ export interface ActionState {
 
 const registerSchema = z.object({
   managerName: z.string().min(2, "Nama manajer minimal 2 karakter"),
-  email: z.string().email("Format email tidak valid"),
+  username: usernameSchema,
+  email: z.union([z.email("Format email tidak valid"), z.literal("")]),
   managerWhatsapp: z.string().min(8, "Nomor WhatsApp wajib diisi"),
-  password: z.string().min(6, "Password minimal 6 karakter"),
+  password: passwordSchema,
+  district: z.string().trim().min(2, "Kecamatan wajib diisi"),
   contingentName: z.string().min(3, "Nama kontingen/dojang minimal 3 karakter"),
   city: z.string().min(2, "Kota/Kabupaten wajib diisi"),
   province: z.string().min(2, "Provinsi wajib diisi"),
@@ -28,6 +33,8 @@ export async function registerContingentAction(
 ): Promise<ActionState> {
   const parsed = registerSchema.safeParse({
     managerName: formData.get("managerName"),
+    username: formData.get("username"),
+    district: formData.get("district"),
     email: String(formData.get("email") ?? "")
       .trim()
       .toLowerCase(),
@@ -47,47 +54,45 @@ export async function registerContingentAction(
   const [existing] = await db
     .select({ id: users.id })
     .from(users)
-    .where(eq(users.email, data.email));
+    .where(or(eq(users.username, data.username), data.email ? eq(users.email, data.email) : undefined));
 
   if (existing) {
-    return { error: "Email tersebut sudah terdaftar. Silakan login." };
-  }
-
-  const [activeEvent] = await db
-    .select()
-    .from(events)
-    .where(
-      and(
-        eq(events.registrationOpen, true),
-        sql`coalesce(tournament.deadline(events)>now(),true)`,
-      ),
-    )
-    .orderBy(desc(events.createdAt))
-    .limit(1);
-  if (!activeEvent) {
-    return {
-      error: "Belum ada event yang membuka pendaftaran.",
-    };
-  }
-  if (!activeEvent.registrationOpen) {
-    return { error: "Pendaftaran saat ini sedang ditutup oleh panitia." };
+    return { error: "Username atau email sudah terdaftar. Silakan masuk." };
   }
 
   const passwordHash = await bcrypt.hash(data.password, 10);
 
-  const { newUser, newContingent } = await db.transaction(async (db) => {
+  const result = await db.transaction(async (db) => {
+    const [activeEvent] = await db.select().from(events).where(
+      and(sql`${events.id}::text = ${String(formData.get("eventId") ?? "")}`, registrationIsOpen),
+    ).for("update");
+    if (!activeEvent) return { error: "Event sedang tidak membuka pendaftaran." };
+
     const [newUser] = await db
       .insert(users)
       .values({
+        username: data.username,
         name: data.managerName,
-        email: data.email,
+        email: data.email || null,
         phone: data.managerWhatsapp,
         passwordHash,
         role: "KONTINGEN",
       })
+      .onConflictDoNothing()
       .returning();
+    if (!newUser) return { error: "Username atau email sudah terdaftar. Silakan masuk." };
 
     await db.execute(sql`select set_config('tkd.actor',${newUser.id},true)`);
+    await db.insert(contingentProfiles).values({
+      ownerUserId: newUser.id,
+      name: data.contingentName,
+      province: data.province,
+      city: data.city,
+      district: data.district,
+      contactPerson: data.managerName,
+      contactWhatsapp: data.managerWhatsapp,
+      contactEmail: data.email || null,
+    });
     const [newContingent] = await db
       .insert(contingents)
       .values({
@@ -95,6 +100,8 @@ export async function registerContingentAction(
         ownerUserId: newUser.id,
         name: data.contingentName,
         city: data.city,
+        district: data.district,
+        contactEmail: data.email || null,
         province: data.province,
         managerName: data.managerName,
         managerWhatsapp: data.managerWhatsapp,
@@ -114,13 +121,15 @@ export async function registerContingentAction(
 
     return { newUser, newContingent };
   });
+  if ("error" in result) return { error: result.error };
+  const { newUser, newContingent } = result;
   await createSessionCookie({
     userId: newUser.id,
     name: newUser.name,
     email: newUser.email,
     role: "KONTINGEN",
     contingentId: newContingent.id,
-  });
+  }, passwordHash);
 
   redirect("/dashboard");
 }
@@ -129,23 +138,21 @@ export async function loginAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const email = String(formData.get("email") ?? "")
-    .trim()
-    .toLowerCase();
+  const username = String(formData.get("username") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
 
-  if (!email || !password) {
-    return { error: "Email dan password wajib diisi." };
+  if (!username || !password || Buffer.byteLength(password, "utf8") > 72) {
+    return { error: "Periksa username dan kata sandi." };
   }
 
-  const [user] = await db.select().from(users).where(eq(users.email, email));
+  const [user] = await db.select().from(users).where(eq(users.username, username));
   if (!user || user.suspended) {
-    return { error: "Email atau password salah." };
+    return { error: "Username atau kata sandi salah." };
   }
 
   const match = await bcrypt.compare(password, user.passwordHash);
   if (!match) {
-    return { error: "Email atau password salah." };
+    return { error: "Username atau kata sandi salah." };
   }
 
   let contingentId: string | undefined;
@@ -153,7 +160,9 @@ export async function loginAction(
     const [ctg] = await db
       .select({ id: contingents.id })
       .from(contingents)
-      .where(eq(contingents.ownerUserId, user.id));
+      .where(eq(contingents.ownerUserId, user.id))
+      .orderBy(desc(contingents.createdAt), contingents.id)
+      .limit(1);
     contingentId = ctg?.id;
   }
 
@@ -166,7 +175,7 @@ export async function loginAction(
     email: user.email,
     role: user.role,
     contingentId,
-  });
+  }, user.passwordHash, formData.has("remember"));
 
   if (user.role === "KONTINGEN") {
     redirect("/dashboard");

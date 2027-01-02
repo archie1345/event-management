@@ -164,6 +164,7 @@ export async function recordWeighInAction(formData: FormData) {
         id: weighInLogs.id,
         version: sql<string>`xmin::text`,
         weight: weighInLogs.measuredWeightKg,
+        source: weighInLogs.source,
       })
       .from(weighInLogs)
       .where(
@@ -184,12 +185,21 @@ export async function recordWeighInAction(formData: FormData) {
             String(formData.get("reason") ?? "").trim()),
         "Konfirmasi dan alasan koreksi wajib.",
       );
+      const nextSource =
+        existing.weight != null
+          ? existing.source && !existing.source.startsWith("Koreksi manual")
+            ? `Koreksi manual · ${existing.source}`
+            : (existing.source ?? "Koreksi manual")
+          : existing.source
+            ? `Manual · ${existing.source}`
+            : "Manual";
       await db
         .update(weighInLogs)
         .set({
           measuredWeightKg,
           result,
           notes,
+          source: nextSource,
           checkedByUserId: staff.userId,
           checkedAt: new Date(),
         })

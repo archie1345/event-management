@@ -1,6 +1,10 @@
 "use server";
 
-import { change, check, validDay } from "@/lib/tournament";
+import {
+  change,
+  check,
+  validDay,
+} from "@/lib/tournament";
 import { z } from "zod";
 import { sql } from "drizzle-orm";
 import {
@@ -16,23 +20,37 @@ import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { competitionClasses, db, events, users } from "@/db";
+import { competitionClasses, db, events, passwordResetTokens, users } from "@/db";
+import { resolveVenueRegion } from "@/lib/regions";
 import { requireStaffSession } from "@/lib/auth";
+
+import { passwordSchema, usernameSchema } from "@/lib/account-validation";
 
 const value = (form: FormData, key: string) =>
   String(form.get(key) ?? "").trim();
 
 export async function saveEventAction(form: FormData) {
-  const user = await requireStaffSession(["SUPER_ADMIN", "ADMIN"]);
-  await change(user, form, async (db) => {
-    const id = value(form, "id");
+  const user = await requireStaffSession(["ADMIN"]);
+  const id = value(form, "id");
+  const codes = [value(form, "provinceCode"), value(form, "cityCode"), value(form, "districtCode")] as const;
+  const region = !id || codes.some(Boolean) ? await resolveVenueRegion(...codes).catch(() => null) : null;
+  if ((!id || codes.some(Boolean)) && !region) {
+    const query = new URLSearchParams({ event: id || "new", error: "Pilih provinsi, kota/kabupaten, dan kecamatan yang valid." });
+    redirect(`/admin/setup?${query}`);
+  }
+  const savedId = await change(user, form, async (db) => {
     check(form.has("confirm"), "Konfirmasi pengaturan event.");
     const data = {
+      ...region,
       finalDay: value(form, "finalDay"),
+      endDate: value(form, "finalDay"),
+      startDate: value(form, "startDate"),
+      registrationStartDate: value(form, "registrationStartDate"),
+      registrationEndDate: value(form, "registrationEndDate"),
       zone: value(form, "zone"),
       cutoff: value(form, "cutoff"),
-      suTransferOnly: form.get("transferPolicy") === "su",
       allowExceptions: form.has("allowExceptions"),
+      enableConditionalClassFee: form.has("enableConditionalClassFee"),
       name: value(form, "name"),
       slug: value(form, "slug"),
       location: value(form, "location"),
@@ -43,7 +61,6 @@ export async function saveEventAction(form: FormData) {
       activeBatchName: value(form, "activeBatchName"),
       contingentFee: Number(form.get("contingentFee")),
       revisionFee: Number(form.get("revisionFee")),
-      registrationOpen: form.get("registrationOpen") === "on",
     };
     if (
       Object.values(data).some((v) => typeof v === "string" && !v) ||
@@ -52,7 +69,10 @@ export async function saveEventAction(form: FormData) {
     )
       return;
     check(
-      validDay(data.finalDay) &&
+      [data.finalDay, data.startDate, data.registrationStartDate, data.registrationEndDate].every(validDay) &&
+        data.startDate <= data.endDate &&
+        data.registrationStartDate <= data.registrationEndDate &&
+        data.registrationEndDate <= data.endDate &&
         /^([01]\d|2[0-3]):[0-5]\d$/.test(data.cutoff) &&
         Intl.supportedValuesOf("timeZone").includes(data.zone),
       "Tanggal, zona waktu, atau jam salah.",
@@ -63,15 +83,18 @@ export async function saveEventAction(form: FormData) {
       ),
       "Biaya tidak valid",
     );
-    if (id) await db.update(events).set(data).where(eq(events.id, id));
-    else await db.insert(events).values(data);
+    const [saved] = id
+      ? await db.update(events).set(data).where(eq(events.id, id)).returning({ id: events.id })
+      : await db.insert(events).values({ ...data, status: "DRAFT", registrationOpen: false }).returning({ id: events.id });
     revalidatePath("/admin/setup");
     revalidatePath("/");
+    return saved?.id;
   });
+  if (savedId) redirect(`/admin/setup?event=${savedId}&view=documents`);
 }
 
 export async function saveClassAction(form: FormData) {
-  const user = await requireStaffSession(["SUPER_ADMIN", "ADMIN"]);
+  const user = await requireStaffSession(["ADMIN"]);
   await change(user, form, async (db) => {
     const id = value(form, "id");
     const feeAmount = Number(form.get("feeAmount"));
@@ -142,7 +165,7 @@ export async function saveClassAction(form: FormData) {
 }
 
 export async function saveClassWeighScheduleAction(form: FormData) {
-  const user = await requireStaffSession(["SUPER_ADMIN", "ADMIN"]);
+  const user = await requireStaffSession(["ADMIN"]);
   const event = value(form, "eventId");
   const query = new URLSearchParams({ event, q: value(form, "q"), page: value(form, "page") });
   try {
@@ -168,11 +191,20 @@ export async function saveClassWeighScheduleAction(form: FormData) {
 }
 
 export async function saveUserAction(form: FormData) {
-  const user = await requireStaffSession(["SUPER_ADMIN"]);
+  const user = await requireStaffSession(["ADMIN"]);
   await change(user, form, async (db) => {
     const id = value(form, "id"),
       name = value(form, "name"),
-      email = value(form, "email").toLowerCase();
+      email = value(form, "email").toLowerCase() || null,
+      phone = value(form, "phone") || null;
+    if (form.has("statusOnly")) {
+      const status = z.enum(["activate", "suspend"]).parse(value(form, "statusOnly"));
+      check(id && id !== user.userId, "Status akun sendiri tidak dapat diubah.");
+      await db.update(users).set({ suspended: status === "suspend" }).where(eq(users.id, id));
+      revalidatePath("/admin/users");
+      return;
+    }
+    const username = usernameSchema.parse(form.get("username"));
     const role = z.enum(userRoleEnum.enumValues).parse(value(form, "role"));
     const password = String(form.get("password") ?? "");
     const [existing] = id
@@ -180,32 +212,41 @@ export async function saveUserAction(form: FormData) {
       : [];
     check(
       name &&
-        z.email().safeParse(email).success &&
-        (!password || password.length >= 8) &&
-        (id !== user.userId || role === "SUPER_ADMIN") &&
+        (!email || z.email().safeParse(email).success) &&
+        (!password ? !!id : passwordSchema.safeParse(password).success) &&
+        (id !== user.userId || role === "ADMIN") &&
         (existing?.role === "KONTINGEN") === (role === "KONTINGEN"),
       "Periksa email, peran dan kata sandi.",
     );
     if (id) {
       const update: {
         name: string;
-        email: string;
+        username: string;
+        email: string | null;
+        phone: string | null;
         role: typeof role;
         passwordHash?: string;
         suspended: boolean;
       } = {
         name,
+        username,
         email,
+        phone,
         role,
         suspended: !!existing?.suspended && !form.has("activate"),
       };
       if (password) update.passwordHash = await bcrypt.hash(password, 10);
       await db.update(users).set(update).where(eq(users.id, id));
+      if (password || email !== existing?.email) {
+        await db.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, id));
+      }
     } else {
       if (password.length < 8) return;
       await db.insert(users).values({
         name,
+        username,
         email,
+        phone,
         role,
         passwordHash: await bcrypt.hash(password, 10),
       });

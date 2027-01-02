@@ -1,0 +1,36 @@
+.auth-intro {
+  background: var(--color-accent);
+}
+
+.auth-card {
+  color: var(--color-ink);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.auth-card label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.auth-card :is(input:not([type="checkbox"]), select) {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  transition: border-color 0.15s ease;
+}
+
+.auth-card :is(input:not([type="checkbox"]), select):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-color: var(--color-accent);
+}
+
+.auth-card button[type="submit"] {
+  min-height: 42px;
+  border-radius: var(--radius-sm);
+}

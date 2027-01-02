@@ -1,7 +1,7 @@
 "use server";
-import { change } from "@/lib/tournament";
+import { change, check, userError, type Tx } from "@/lib/tournament";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
   athletes,
@@ -16,6 +16,7 @@ import {
 } from "@/db";
 import { requireSession } from "@/lib/auth";
 import { uploadFileToMinio } from "@/lib/storage";
+import { registrationIsOpen } from "@/lib/event-registration";
 import { calculateEntryFee, checkClassEligibility } from "@/lib/taekwondo";
 import type { ActionState } from "./auth-actions";
 
@@ -34,6 +35,15 @@ async function requireContingentOwner() {
     throw new Error("Kontingen tidak ditemukan.");
   }
   return { session, contingent: ctg };
+}
+
+async function requireOpenRegistration(tx: Tx, contingent: typeof contingents.$inferSelect) {
+  const result = await tx.execute<{ allowed: boolean }>(sql`
+    select (${registrationIsOpen} or c.admin_override_open) and c.status='UNLOCKED' as allowed
+    from events join contingents c on c.event_id=events.id
+    where events.id=${contingent.eventId} and c.id=${contingent.id}
+    for update of events, c`);
+  check(result.rows[0]?.allowed, "Pendaftaran ditutup. Hubungi admin untuk membuka akses.");
 }
 
 /**
@@ -116,12 +126,7 @@ export async function uploadInvoiceProofAction(
       };
     });
   } catch (err) {
-    return {
-      error:
-        err instanceof Error && !err.message.startsWith("Failed query")
-          ? err.message
-          : "Gagal mengunggah bukti.",
-    };
+    return { error: userError(err, "Gagal mengunggah bukti.") };
   }
 }
 
@@ -136,6 +141,7 @@ export async function createAthleteAction(
   try {
     const { contingent, session } = await requireContingentOwner();
     return await change(session, formData, async (db) => {
+      await requireOpenRegistration(db, contingent);
       if (contingent.status !== "UNLOCKED") {
         return {
           error:
@@ -218,12 +224,7 @@ export async function createAthleteAction(
       };
     });
   } catch (err) {
-    return {
-      error:
-        err instanceof Error && !err.message.startsWith("Failed query")
-          ? err.message
-          : "Gagal menyimpan data atlet.",
-    };
+    return { error: userError(err, "Gagal menyimpan data atlet.") };
   }
 }
 
@@ -288,12 +289,7 @@ export async function updateAthleteDocumentsAction(
       return { success: "Berkas atlet berhasil diperbarui." };
     });
   } catch (err) {
-    return {
-      error:
-        err instanceof Error && !err.message.startsWith("Failed query")
-          ? err.message
-          : "Gagal mengunggah berkas.",
-    };
+    return { error: userError(err, "Gagal mengunggah berkas.") };
   }
 }
 
@@ -307,6 +303,7 @@ export async function createCompetitionEntryAction(
   try {
     const { contingent, session } = await requireContingentOwner();
     return await change(session, formData, async (db) => {
+      await requireOpenRegistration(db, contingent);
       if (contingent.status !== "UNLOCKED") {
         return { error: "Kontingen masih terkunci." };
       }
@@ -394,12 +391,7 @@ export async function createCompetitionEntryAction(
       };
     });
   } catch (err) {
-    return {
-      error:
-        err instanceof Error && !err.message.startsWith("Failed query")
-          ? err.message
-          : "Gagal mendaftarkan kelas.",
-    };
+    return { error: userError(err, "Gagal mendaftarkan kelas.") };
   }
 }
 
@@ -435,6 +427,7 @@ export async function checkoutAthleteBatchAction(
   try {
     const { contingent, session } = await requireContingentOwner();
     return await change(session, formData, async (db) => {
+      await requireOpenRegistration(db, contingent);
       const requestedIds = formData
         .getAll("entryIds")
         .map((v) => String(v))
@@ -497,12 +490,7 @@ export async function checkoutAthleteBatchAction(
       };
     });
   } catch (err) {
-    return {
-      error:
-        err instanceof Error && !err.message.startsWith("Failed query")
-          ? err.message
-          : "Gagal membuat invoice.",
-    };
+    return { error: userError(err, "Gagal membuat invoice.") };
   }
 }
 
@@ -588,11 +576,6 @@ export async function requestPaidRevisionAction(
       };
     });
   } catch (err) {
-    return {
-      error:
-        err instanceof Error && !err.message.startsWith("Failed query")
-          ? err.message
-          : "Gagal mengajukan revisi.",
-    };
+    return { error: userError(err, "Gagal mengajukan revisi.") };
   }
 }

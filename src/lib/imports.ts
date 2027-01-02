@@ -1,4 +1,4 @@
-import { unzipSync, strFromU8 } from "fflate";
+import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { parse } from "csv-parse/sync";
 import { type DrawClass, normalize, classTitle } from "./draw";
@@ -35,6 +35,83 @@ export const columns = {
   ],
 };
 export type Kind = keyof typeof columns;
+
+export function xlsxTemplateDataUri(
+  kind: Kind,
+  sampleSlug = "slug-event",
+): string {
+  const hdr = columns[kind];
+  const sample =
+    kind === "weigh"
+      ? [
+          sampleSlug,
+          "2027-02-13",
+          "08:30",
+          "PRESTASI",
+          "SENIOR",
+          "K-SR-M54",
+          "",
+          "Nama Atlet",
+          "M",
+          "Nama Kontingen",
+          "53.8",
+        ]
+      : [
+          sampleSlug,
+          "2027-02-14",
+          "08:00",
+          "PRESTASI",
+          "SENIOR",
+          "K-SR-M54",
+          "A",
+          "1",
+          "Penyisihan",
+          "Atlet Biru",
+          "Tim Biru",
+          "Atlet Merah",
+          "Tim Merah",
+        ];
+  const esc = (s: string) =>
+    s
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  const sheetRows = [hdr, sample]
+    .map(
+      (r, rowIdx) =>
+        `<row r="${rowIdx + 1}">` +
+        r
+          .map(
+            (v, colIdx) =>
+              `<c r="${String.fromCharCode(65 + colIdx)}${rowIdx + 1}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`,
+          )
+          .join("") +
+        `</row>`,
+    )
+    .join("");
+  const archive = zipSync({
+    "[Content_Types].xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+    ),
+    "_rels/.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    ),
+    "xl/workbook.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Template" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    ),
+    "xl/worksheets/sheet1.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`,
+    ),
+  });
+  return (
+    "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64," +
+    Buffer.from(archive).toString("base64")
+  );
+}
 export type Row = Record<string, string>;
 const list = <T>(v: T | T[] | undefined): T[] =>
   v == null ? [] : Array.isArray(v) ? v : [v];
@@ -92,23 +169,36 @@ function office(bytes: Uint8Array, word: boolean, bob = false): string[][] {
   return list(
     xml(bob ? "xl/worksheets/sheet3.xml" : "xl/worksheets/sheet1.xml").worksheet
       ?.sheetData?.row,
-  ).map((row) => {
-    const out: string[] = [];
-    for (const cell of list(row.c)) {
-      const ref = /^([A-Z])\d+$/.exec(cell["@_r"]);
-      if (bob && (!ref || !"BDEJKL".includes(ref[1]))) continue;
-      check(
-        ref && (bob || cell.f === undefined),
-        "Gunakan nilai tanpa rumus pada kolom A–Z.",
-      );
-      out[ref[1].charCodeAt(0) - 65] = String(
-        cell["@_t"] === "s"
-          ? (strings[Number(cell.v)] ?? "")
-          : (cell.is?.t?.["#text"] ?? cell.is?.t ?? cell.v ?? ""),
-      );
-    }
-    return out;
-  });
+  )
+    .map((row) => {
+      const out: string[] = [];
+      for (const cell of list(row.c)) {
+        const ref = /^([A-Z])\d+$/.exec(cell["@_r"]);
+        if (bob && (!ref || !"BDEJKL".includes(ref[1]))) continue;
+        check(
+          ref && (bob || cell.f === undefined),
+          "Gunakan nilai tanpa rumus pada kolom A–Z.",
+        );
+        let raw =
+          cell["@_t"] === "s"
+            ? (strings[Number(cell.v)] ?? "")
+            : (cell.is?.t?.["#text"] ?? cell.is?.t ?? cell.v ?? "");
+        if (
+          (!cell["@_t"] || cell["@_t"] === "n") &&
+          typeof raw !== "object" &&
+          /^-?\d+\.\d{10,}$/.test(String(raw))
+        ) {
+          const num = Number(raw);
+          const clean = Number(num.toFixed(6));
+          if (Number.isFinite(num) && Math.abs(num - clean) < 1e-9) {
+            raw = String(clean);
+          }
+        }
+        out[ref[1].charCodeAt(0) - 65] = String(raw);
+      }
+      return out;
+    })
+    .filter((r) => r.some((c) => c && c.trim() !== ""));
 }
 export function bobRows(
   bytes: Uint8Array,
@@ -159,7 +249,7 @@ export function readRows(name: string, bytes: Uint8Array, kind: Kind): Row[] {
     ext && ["xlsx", "docx", "csv", "tsv"].includes(ext),
     "Format tidak didukung.",
   );
-  const rows: string[][] =
+  const rows: string[][] = (
     ext === "xlsx" || ext === "docx"
       ? office(bytes, ext === "docx")
       : parse(bytes, {
@@ -168,8 +258,11 @@ export function readRows(name: string, bytes: Uint8Array, kind: Kind): Row[] {
           trim: true,
           skip_empty_lines: true,
           to: 1002,
-        });
-  const header = rows.shift()?.map((s) => s.trim());
+        })
+  ).filter((r: string[]) => r.some((c) => c && c.trim() !== ""));
+  const header = rows.shift()?.map((s, idx) =>
+    (idx === 0 ? s.replace(/^\uFEFF/, "") : s).trim(),
+  );
   const required = columns[kind].filter(
     (k) => !["athleteId", "gender", "athlete"].includes(k),
   );
@@ -213,6 +306,16 @@ export type Slot = {
   red: string;
   round: string;
 };
+export type Candidate = {
+  athlete: string;
+  name: string;
+  team: string;
+};
+export type WeighResult =
+  | "NOT_CHECKED"
+  | "PASSED"
+  | "OVERWEIGHT"
+  | "UNDERWEIGHT";
 export function validate(
   rows: Row[],
   kind: Kind,
@@ -232,6 +335,8 @@ export function validate(
   }
   return rows.map((row, i) => {
     const errors: string[] = [];
+    let candidates: Candidate[] = [];
+    let weighResult: WeighResult = "NOT_CHECKED";
     const fail = (condition: unknown, msg: string) => {
       if (!condition) errors.push(msg);
     };
@@ -250,23 +355,76 @@ export function validate(
     );
     function find(name: string, team: string) {
       if (kind === "weigh") {
-        const key = row.athleteId || name;
-        const candidates = group.filter(
-          (e) => e.team.toLowerCase() === team.toLowerCase(),
+        fail(!!team.trim(), "Tim wajib diisi");
+        const teamPool = group.filter(
+          (e) => team && e.team.toLowerCase() === team.toLowerCase(),
         );
-        const exact = candidates.filter((e) => e.athlete === key);
-        const matches =
-          row.athleteId || exact.length
-            ? exact
-            : candidates.filter(
+        let matches: Entrant[] = [];
+        if (row.athleteId) {
+          const byIdInClass = group.filter((e) => e.athlete === row.athleteId);
+          if (byIdInClass.length === 1) {
+            matches = byIdInClass;
+            if (
+              team &&
+              byIdInClass[0].team.toLowerCase() !== team.toLowerCase()
+            ) {
+              errors.push("Tim tidak sesuai dengan pendaftaran ID atlet");
+            }
+          } else if (byIdInClass.length > 1) {
+            matches = byIdInClass;
+            candidates = byIdInClass.map((e) => ({
+              athlete: e.athlete,
+              name: e.name,
+              team: e.team,
+            }));
+            errors.push("ID atlet ambigu di kelas ini");
+          } else {
+            const elsewhere = entries.some((e) => e.athlete === row.athleteId);
+            candidates = (teamPool.length ? teamPool : group)
+              .slice(0, 12)
+              .map((e) => ({ athlete: e.athlete, name: e.name, team: e.team }));
+            errors.push(
+              elsewhere
+                ? "ID atlet terdaftar di kelas lain (tidak ditemukan di kelas ini)"
+                : "Atlet atau ID tidak ditemukan di kelas ini",
+            );
+          }
+        } else {
+          const exactId = teamPool.filter((e) => name && e.athlete === name);
+          matches = exactId.length
+            ? exactId
+            : teamPool.filter(
                 (e) => name && e.name.toLowerCase() === name.toLowerCase(),
               );
-        fail(
-          matches.length === 1,
-          matches.length > 1
-            ? "Nama ambigu. Isi ID atlet."
-            : "Atlet atau tim tidak ditemukan",
-        );
+          if (matches.length > 1) {
+            candidates = matches.map((e) => ({
+              athlete: e.athlete,
+              name: e.name,
+              team: e.team,
+            }));
+            errors.push("Nama ambigu. Isi ID atlet.");
+          } else if (matches.length === 0) {
+            const otherTeam = name
+              ? group.filter(
+                  (e) => e.name.toLowerCase() === name.toLowerCase(),
+                )
+              : [];
+            candidates = (
+              otherTeam.length
+                ? otherTeam
+                : (teamPool.length ? teamPool : group).slice(0, 12)
+            ).map((e) => ({
+              athlete: e.athlete,
+              name: e.name,
+              team: e.team,
+            }));
+            errors.push(
+              otherTeam.length
+                ? "Atlet tidak ditemukan di tim tersebut (terdaftar di tim lain)"
+                : "Atlet atau tim tidak ditemukan",
+            );
+          }
+        }
         const athlete = matches.length === 1 ? matches[0] : undefined;
         if (athlete) {
           fail(
@@ -275,10 +433,14 @@ export function validate(
               athlete.name.toLowerCase() === name.toLowerCase(),
             "ID dan nama atlet berbeda",
           );
+          const g = row.gender?.toUpperCase() ?? "";
           fail(
-            (!row.gender || row.gender.toUpperCase() === athlete.gender) &&
+            (!g ||
+              (["M", "F"].includes(g) &&
+                (!athlete.gender || g === athlete.gender))) &&
               (!athlete.class_gender ||
                 athlete.class_gender === "MIXED" ||
+                !athlete.gender ||
                 athlete.class_gender === athlete.gender),
             "Gender tidak sesuai dengan atlet atau kelas",
           );
@@ -388,24 +550,39 @@ export function validate(
           "Data timbang duplikat. Gunakan koreksi untuk hasil tersimpan.",
         );
         used.add(blue.entry);
-        if (blue.existing_slot)
+        if (blue.existing_slot && row.scheduleOnly === "yes")
           fail(
-            blue.existing_slot === scheduled && !!row.kg,
-            "Jadwal sudah ada. Periksa jam dan berat.",
+            false,
+            "Jadwal sudah ada. Gunakan koreksi jadwal untuk mengubah waktu.",
           );
-        if (
-          kg > 0 &&
-          kg < 500 &&
-          ((blue.min_kg != null && kg <= blue.min_kg) ||
-            (blue.max_kg != null && kg > blue.max_kg))
-        ) {
-          fail(
-            row.review === "yes",
-            "Berat di luar batas kelas. Periksa dan tandai berat aktual.",
-          );
+        if (/^\d+(\.\d{1,2})?$/.test(row.kg) && kg > 0 && kg < 500) {
+          if (blue.min_kg != null && kg <= blue.min_kg) {
+            weighResult = "UNDERWEIGHT";
+            fail(
+              row.review === "yes",
+              "Berat di luar batas kelas. Periksa dan tandai berat aktual.",
+            );
+          } else if (blue.max_kg != null && kg > blue.max_kg) {
+            weighResult = "OVERWEIGHT";
+            fail(
+              row.review === "yes",
+              "Berat di luar batas kelas. Periksa dan tandai berat aktual.",
+            );
+          } else {
+            weighResult = "PASSED";
+          }
         }
       }
     }
-    return { row, scheduled, number, blue, red, errors };
+    return {
+      row,
+      scheduled,
+      number,
+      blue,
+      red,
+      errors,
+      candidates,
+      weighResult,
+    };
   });
 }

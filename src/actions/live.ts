@@ -9,6 +9,7 @@ import {
   canAmend,
   change,
   check,
+  userError,
   validDay,
   vote,
 } from "@/lib/tournament";
@@ -32,7 +33,14 @@ export async function operate(form: FormData) {
     reason = get("reason"),
     id = get("id");
   const params = new URLSearchParams({ event, tab: get("tab") });
-  const schedulePage = get("workspace") === "schedule" && get("tab") === "match";
+  const workspace = get("workspace");
+  const schedulePage = workspace === "schedule" && get("tab") === "match";
+  const weighInPage = workspace === "weigh-in" && get("tab") === "weigh";
+  const resultsPage = workspace === "results";
+  if (resultsPage && ["publish-class", "unlock-class"].includes(action)) params.set("view", "class-winners");
+  if (weighInPage || resultsPage) {
+    params.delete("tab");
+  }
   if (schedulePage && action === "reschedule") {
     params.set("q", get("returnQ"));
     params.set("filter", get("returnArena"));
@@ -48,30 +56,57 @@ export async function operate(form: FormData) {
         slug: string;
         final_day: string;
         locked: boolean;
+        past_deadline: boolean;
         today: string;
-        su_transfer_only: boolean;
+        transfer_policy: string;
       }>(sql`
- select name,slug,final_day,coalesce(clock_timestamp()>=tournament.deadline(events),false) locked,
- (now() at time zone 'Asia/Jakarta')::date::text today,su_transfer_only from events where id=${event} for update`);
+ select name,slug,final_day,
+ tournament.is_locked(events) locked,
+ coalesce(clock_timestamp()>=tournament.deadline(events),false) past_deadline,
+ (now() at time zone 'Asia/Jakarta')::date::text today,
+ transfer_policy from events where id=${event} for update`);
       check(e, "Event tidak ditemukan.");
       const requireRole = (task: string) =>
         check(allowed(user.role, task), "Akses ditolak.");
       const confirm = () =>
         check(get("confirm") === "yes", "Konfirmasi diperlukan.");
-      const audit = async (name: string, data: string) =>
+      const audit = async (name: string, data: unknown) =>
         tx.execute(
-          sql`insert into tournament.history(event_id,actor,action,after_value,reason) values(${event},${user.userId},${name},to_jsonb(${data}::text),${reason})`,
+          sql`insert into tournament.history(event_id,actor,impersonator,action,after_value,reason) values(${event},${user.userId},${user.impersonatorId ?? null},${name},${JSON.stringify(data)}::jsonb,${reason})`,
         );
+      if (action === "unlock" || action === "relock") {
+        requireRole("override");
+        confirm();
+        check(reason, "Alasan override Admin wajib diisi.");
+        if (action === "unlock") {
+          const hours = Math.min(72, Math.max(1, Number(get("hours")) || 2));
+          await tx.execute(
+            sql`update events set unlocked_until = clock_timestamp() + (${hours} * interval '1 hour') where id=${event}`,
+          );
+          await audit("LOCK OVERRIDE (UNLOCK)", { hours });
+        } else {
+          await tx.execute(
+            sql`update events set unlocked_until = null where id=${event}`,
+          );
+          await audit("LOCK OVERRIDE (RELOCK)", { relocked: true });
+        }
+        return;
+      }
       if (action === "request") {
-        requireRole("transfer");
+        const isOwnTeamRequest =
+          user.role === "KONTINGEN" &&
+          !!user.contingentId &&
+          user.contingentId === get("origin");
+        if (!isOwnTeamRequest) requireRole("transfer");
         const date = get("effective");
         check(
           validDay(date) && date >= e.today && reason,
           "Isi tanggal efektif mulai hari ini dan alasan.",
         );
+        const policy = "ORGANIZER";
         const result =
-          await tx.execute(sql`insert into tournament.transfers(person,event_id,origin,destination,effective,reason,requester,su_only)
- select r.person,r.event_id,m.team,d.id,${date},${reason},${user.userId},${e.su_transfer_only}
+          await tx.execute(sql`insert into tournament.transfers(person,event_id,origin,destination,effective,reason,requester,policy)
+ select r.person,r.event_id,m.team,d.id,${date},${reason},${user.userId},${policy}
  from tournament.roster r join lateral (select * from tournament.membership where person=r.person order by since desc limit 1) m on true
  join contingents d on d.id=${get("destination")} and d.event_id=r.event_id and d.status='UNLOCKED'
  where r.athlete_id=${id} and r.event_id=${event} and m.team=${get("origin")} and m.since<${date} and m.since<=${e.today}
@@ -83,6 +118,30 @@ export async function operate(form: FormData) {
         );
         return;
       }
+      if (action === "transfer-review" || action === "transfer-cancel") {
+        const [transfer] = await query<{ requester: string; destination: string }>(
+          sql`select requester,destination from tournament.transfers
+            where id=${id} and event_id=${event} and status='PENDING' for update`,
+        );
+        check(transfer, "Permohonan tidak lagi menunggu keputusan.");
+        if (action === "transfer-review") {
+          requireRole("approve");
+          const updated = await tx.execute(sql`update tournament.transfers
+            set review_requested=true,updated_at=now() where id=${id} and not review_requested`);
+          check(updated.rowCount, "Tinjauan sudah diminta.");
+          await tx.execute(sql`insert into notifications(recipient_user_id,event_id,category,title_id,title_en,body_id,body_en,href)
+            select owner_user_id,${event},'TRANSFER','Tinjau mutasi atlet','Review athlete transfer',
+            'Admin meminta tanggapan dari tim Anda.','An administrator requested your team’s review.','/dashboard/athletes?tab=transfer&event=' || ${event}
+            from contingents where id=${transfer.destination}`);
+        } else {
+          check(user.role === "KONTINGEN" && user.userId === transfer.requester, "Hanya pengaju yang dapat membatalkan.");
+          await tx.execute(sql`update tournament.transfers set status='CANCELLED',updated_at=now() where id=${id}`);
+          await tx.execute(sql`insert into notifications(recipient_role,event_id,category,title_id,title_en,body_id,body_en,href)
+            values('ADMIN',${event},'TRANSFER','Mutasi dibatalkan','Transfer cancelled',
+            'Pengaju membatalkan permohonan mutasi.','The requester cancelled the transfer.','/admin/athletes?tab=transfer&event=' || ${event})`);
+        }
+        return;
+      }
       if (action === "decision") {
         confirm();
         check(reason, "Alasan wajib.");
@@ -92,7 +151,8 @@ export async function operate(form: FormData) {
           destination: string;
           incoming: boolean | null;
           outgoing: boolean | null;
-          su_only: boolean;
+          policy: string;
+          review_requested: boolean;
           status: string;
           effective: string;
         }>(
@@ -104,15 +164,25 @@ export async function operate(form: FormData) {
         );
         check(["yes", "no"].includes(get("decision")), "Pilih keputusan.");
         const yes = get("decision") === "yes";
+        const policy = t.policy;
         let status = yes ? "APPROVED" : "REJECTED";
         let { incoming, outgoing } = t;
-        if (user.role !== "SUPER_ADMIN") {
+        if (user.role === "ADMIN") {
+          // Admin can resolve any PENDING or DISPUTED transfer under all policies
+        } else if (user.role === "KONTINGEN" && policy === "ORGANIZER" &&
+          t.status === "PENDING" && t.review_requested && user.contingentId === t.destination && incoming === null) {
+          incoming = yes;
+          status = "PENDING";
+          await tx.execute(sql`insert into notifications(recipient_role,event_id,category,title_id,title_en,body_id,body_en,href)
+            values('ADMIN',${event},'TRANSFER','Tinjauan mutasi diterima','Transfer review received',
+            'Tim tujuan mengirim tanggapan.','The receiving team submitted a response.','/admin/athletes?tab=transfer&event=' || ${event})`);
+        } else {
           check(
-            !t.su_only &&
+            policy === "BOTH_TEAMS" &&
               allowed(user.role, "vote") &&
               user.contingentId &&
               [t.origin, t.destination].includes(user.contingentId),
-            "Bukan pemilik tim.",
+            "Bukan pemilik tim yang berwenang menyetujui mutasi ini.",
           );
           const from = t.origin === user.contingentId;
           status = vote(
@@ -128,21 +198,30 @@ export async function operate(form: FormData) {
         if (status === "APPROVED") {
           const added =
             await tx.execute(sql`insert into tournament.membership select ${t.person},${t.destination},${t.effective}
- from contingents d where d.id=${t.destination} and d.status='UNLOCKED' and ${t.effective}>=${e.today}
- and (select team from tournament.membership where person=${t.person} order by since desc limit 1)=${t.origin}`);
+ from contingents d where d.id=${t.destination} and d.status='UNLOCKED'
+ and (select team from tournament.membership where person=${t.person} order by since desc limit 1)=${t.origin}
+ and ${t.effective}::date > (select since from tournament.membership where person=${t.person} order by since desc limit 1)`);
           check(
             added.rowCount,
-            "Tim atau tanggal sudah berubah. Tolak dan ajukan ulang.",
+            "Tim aktif atau tanggal keanggotaan sudah berubah. Tolak dan ajukan ulang.",
           );
         }
         await tx.execute(
           sql`update tournament.transfers set incoming=${incoming},outgoing=${outgoing},status=${status} where id=${id}`,
         );
+        if (status === "APPROVED" || status === "REJECTED") {
+          await tx.execute(sql`insert into notifications(recipient_user_id,event_id,category,title_id,title_en,body_id,body_en,href)
+            select distinct owner_user_id,${event},'TRANSFER','Keputusan mutasi','Transfer decision',
+            ${status === "APPROVED" ? "Mutasi disetujui." : "Mutasi ditolak."},
+            ${status === "APPROVED" ? "The transfer was approved." : "The transfer was rejected."},
+            '/dashboard/athletes?tab=transfer&event=' || ${event}
+            from contingents where id in (${t.origin},${t.destination})`);
+        }
         return;
       }
       check(
         canAmend(e.locked, user.role, reason),
-        "Event terkunci. SU wajib mengisi alasan.",
+        "Event terkunci. Admin wajib mengisi alasan.",
       );
       if (action === "exception") {
         requireRole("approve");
@@ -154,7 +233,7 @@ export async function operate(form: FormData) {
           );
         } catch {
           throw new Error(
-            "Periksa persetujuan, tanggal efektif, kelayakan individu dan hasil yang sudah dicatat. Setelah penutupan atau mulai tanding, hanya SU dapat menyetujui pengecualian.",
+            "Periksa persetujuan, tanggal efektif, kelayakan individu dan hasil yang sudah dicatat. Setelah penutupan atau mulai tanding, hanya Admin dengan izin pengecualian event yang dapat menyetujui.",
           );
         }
         return;
@@ -171,8 +250,16 @@ export async function operate(form: FormData) {
         check(inserted.rowCount, "Tim tidak sesuai.");
         return;
       }
-      if (action === "score" || action === "publish") {
-        requireRole(action === "score" ? "score" : "manage");
+      if (action === "unlock-class") {
+        requireRole("override");
+        check(reason, "Alasan membuka kunci wajib.");
+        const result = await tx.execute(sql`update class_winners set locked=false,updated_by_user_id=${user.userId},updated_at=now()
+          where event_id=${event} and competition_class_id=${id} and locked`);
+        check(result.rowCount, "Pemenang kelas tidak terkunci.");
+        return;
+      }
+      if (action === "score" || action === "publish" || action === "publish-class") {
+        requireRole("score");
         confirm();
         const [game] = await query(
           sql`select *,xmin::text version from matches where id=${id} and event_id=${event} for update`,
@@ -184,22 +271,55 @@ export async function operate(form: FormData) {
             game.version === get("version"),
           "Hasil berubah. Muat ulang.",
         );
+        if (action === "score") {
+          const [classWinner] = await query<{ locked: boolean }>(
+            sql`select locked from class_winners where event_id=${event} and competition_class_id=${game.competition_class_id}`,
+          );
+          if (game.published || (classWinner?.locked && /^final$/i.test(String(game.round_label).trim()))) requireRole("manage");
+        }
         check(
-          !game.winner_corner || reason || action === "publish",
+          !game.winner_corner || reason || action !== "score",
           "Alasan koreksi wajib.",
         );
-        if (action === "publish") {
-          check(game.winner_corner && !game.published, "Periksa hasil.");
-          await tx.execute(
-            sql`update matches set published=true where id=${id}`,
-          );
-          const winner =
-            game.winner_corner === "BLUE"
-              ? game.blue_entry_id
-              : game.red_entry_id;
-          await tx.execute(
-            sql`update matches set blue_entry_id=case when blue_from=${id} then ${winner} else blue_entry_id end,red_entry_id=case when red_from=${id} then ${winner} else red_entry_id end where blue_from=${id} or red_from=${id}`,
-          );
+        if (action !== "score") {
+          const classPublication = action === "publish-class";
+          check(game.winner_corner && (classPublication || !game.published), "Periksa hasil.");
+          if (classPublication) {
+            check(/^final$/i.test(String(game.round_label).trim()), "Pilih hasil babak Final.");
+            const [winner] = await query<{ locked: boolean; published: boolean }>(
+              sql`select locked,published from class_winners where event_id=${event} and competition_class_id=${game.competition_class_id} for update`,
+            );
+            if (winner?.locked) {
+              requireRole("override");
+              check(reason, "Alasan koreksi juara wajib.");
+            }
+          }
+          const winner = game.winner_corner === "BLUE" ? game.blue_entry_id : game.red_entry_id;
+          const runnerUp = game.winner_corner === "BLUE" ? game.red_entry_id : game.blue_entry_id;
+          if (!game.published) {
+            await tx.execute(sql`update matches set published=true where id=${id}`);
+            await tx.execute(
+              sql`update matches set blue_entry_id=case when blue_from=${id} then ${winner} else blue_entry_id end,red_entry_id=case when red_from=${id} then ${winner} else red_entry_id end where blue_from=${id} or red_from=${id}`,
+            );
+          }
+          if (classPublication) {
+            const result = await tx.execute(sql`insert into class_winners(
+              event_id,competition_class_id,class_code_snapshot,class_label_snapshot,discipline_snapshot,
+              level_snapshot,age_category_snapshot,gender_snapshot,gold_entry_id,gold_athlete_name,gold_team_name,
+              silver_entry_id,silver_athlete_name,silver_team_name,published,locked,published_by_user_id,published_at,updated_by_user_id
+            ) select c.event_id,c.id,c.code,c.search_label,c.discipline::text,c.level::text,c.age_category::text,c.gender::text,
+              g.entry,g.athletes,g.team,s.entry,s.athletes,s.team,true,true,${user.userId},now(),${user.userId}
+            from competition_classes c
+            join tournament.published_sides g on g.match_id=${id} and g.entry=${winner}
+            join tournament.published_sides s on s.match_id=${id} and s.entry=${runnerUp}
+            where c.id=${game.competition_class_id} and c.event_id=${event}
+            on conflict(event_id,class_code_snapshot) do update set
+              gold_entry_id=excluded.gold_entry_id,gold_athlete_name=excluded.gold_athlete_name,gold_team_name=excluded.gold_team_name,
+              silver_entry_id=excluded.silver_entry_id,silver_athlete_name=excluded.silver_athlete_name,silver_team_name=excluded.silver_team_name,
+              published=true,locked=true,published_by_user_id=excluded.published_by_user_id,published_at=now(),
+              updated_by_user_id=excluded.updated_by_user_id,updated_at=now()`);
+            check(result.rowCount, "Snapshot pemenang tidak tersedia.");
+          }
         } else {
           const next = await query(
             sql`select id from matches where (blue_from=${id} or red_from=${id}) and winner_corner is not null`,
@@ -349,6 +469,14 @@ export async function operate(form: FormData) {
             rows.splice(index, 1);
           } else {
             for (const k of columns.weigh) rows[index][k] = get(k);
+            const picked = get("pickCandidate");
+            if (picked) {
+              const [pickedId, pickedTeam, pickedName] = picked.split("|");
+              if (pickedId) rows[index].athleteId = pickedId;
+              if (pickedTeam) rows[index].team = pickedTeam;
+              if (pickedName && !rows[index].athlete)
+                rows[index].athlete = pickedName;
+            }
             rows[index].review = get("review");
           }
           await tx.execute(sql`delete from tournament.drafts where id=${id}`);
@@ -394,7 +522,12 @@ export async function operate(form: FormData) {
           sql`insert into tournament.drafts(event_id,actor,kind,file,rows) values(${event},${user.userId},${kind},${file},${JSON.stringify(items)}::jsonb) returning id`,
         );
         params.set("draft", String(draft.id));
-        await audit("PREVIEW", String(draft.id));
+        await audit("PREVIEW", {
+          draftId: String(draft.id),
+          kind,
+          file: file || "Manual",
+          rows: items.length,
+        });
         return;
       }
       check(
@@ -410,7 +543,7 @@ export async function operate(form: FormData) {
       );
       const links = new Map<string, string>();
       for (const [i, item] of items.entries()) {
-        const { row, scheduled, number, blue, red } = item;
+        const { row, scheduled, number, blue, red, weighResult } = item;
         const source =
           (file ? "Impor " + file : "Manual") +
           " · " +
@@ -426,34 +559,67 @@ export async function operate(form: FormData) {
  select ${event},id,${row.arena},${number},${row.round},${b ? null : blue!.entry},${r ? null : red!.entry},${scheduled},${source},${b ?? null},${r ?? null} from competition_classes where event_id=${event} and code=${row.class} returning id`);
           if (row.link) links.set("@" + row.link, game.id);
         } else {
+          const computedResult =
+            row.scheduleOnly === "yes" || !row.kg
+              ? "NOT_CHECKED"
+              : (weighResult ?? "PASSED");
+          const weightVal = row.kg ? Number(row.kg) : null;
           const inserted =
-            await tx.execute(sql`insert into weigh_in_logs(entry_id,athlete_id,scheduled,source,measured_weight_kg,checked_by_user_id,checked_at)
- values(${blue!.entry},${blue!.athlete},${scheduled},${source},${row.kg || null},${user.userId},now())
- on conflict(entry_id,athlete_id) do update set measured_weight_kg=excluded.measured_weight_kg,
- source=excluded.source,checked_by_user_id=excluded.checked_by_user_id,checked_at=excluded.checked_at
- where weigh_in_logs.measured_weight_kg is null and weigh_in_logs.result='NOT_CHECKED'
- and weigh_in_logs.scheduled=excluded.scheduled and excluded.measured_weight_kg is not null`);
-          check(inserted.rowCount, "Hasil sudah berubah. Pratinjau ulang.");
+            await tx.execute(sql`insert into weigh_in_logs(entry_id,athlete_id,scheduled,source,measured_weight_kg,result,checked_by_user_id,checked_at)
+ values(${blue!.entry},${blue!.athlete},${scheduled},${source},${weightVal},${computedResult}::weigh_in_status,${user.userId},now())
+ on conflict(entry_id,athlete_id) do update set
+ measured_weight_kg=excluded.measured_weight_kg,
+ result=excluded.result,
+ scheduled=coalesce(excluded.scheduled,weigh_in_logs.scheduled),
+ source=excluded.source,
+ checked_by_user_id=excluded.checked_by_user_id,
+ checked_at=excluded.checked_at
+ where weigh_in_logs.measured_weight_kg is null
+ and weigh_in_logs.result='NOT_CHECKED'
+ and excluded.measured_weight_kg is not null`);
+          check(
+            inserted.rowCount,
+            "Hasil timbang sudah tercatat sebelumnya dan tidak dapat ditimpa. Pratinjau ulang.",
+          );
         }
       }
       await tx.execute(
         sql`update tournament.drafts set confirmed=now() where id=${id}`,
       );
-      await audit("CONFIRM", id);
+      await audit("CONFIRM", {
+        draftId: id,
+        kind,
+        file: file || "Manual",
+        rows: items.length,
+      });
     });
     if (!params.has("draft")) params.set("ok", "1");
     revalidatePath("/admin/live");
     revalidatePath("/admin/schedule");
+    revalidatePath("/admin/results");
+    revalidatePath("/admin/athletes");
+    revalidatePath("/dashboard/athletes");
+    revalidatePath("/admin/setup");
     revalidatePath("/admin");
     revalidatePath("/admin/weigh-in");
   } catch (err) {
-    const message =
-      err instanceof Error && !err.cause && !err.message.includes("query")
-        ? err.message
-        : "Konflik data. Periksa duplikat dan muat ulang.";
-    params.set("error", message.slice(0, 240));
+    const message = userError(
+      err,
+      "Konflik data. Periksa duplikat dan muat ulang.",
+    );
+    params.set("error", message);
   }
-  redirect((schedulePage ? "/admin/schedule?" : "/admin/live?") + params);
+  redirect(
+    (get("tab") === "transfer"
+      ? user.role === "KONTINGEN" ? "/dashboard/athletes?" : "/admin/athletes?"
+      : schedulePage
+      ? "/admin/schedule?"
+      : weighInPage
+        ? "/admin/weigh-in?"
+        : resultsPage
+          ? "/admin/results?"
+          : "/admin/live?") + params,
+  );
 }
 
 export async function authorizePrint(event: string, report: string) {
@@ -463,6 +629,6 @@ export async function authorizePrint(event: string, report: string) {
     "Ekspor tidak diizinkan.",
   );
   await db.execute(
-    sql`insert into tournament.history(event_id,actor,action) select id,${user.userId},${"PRINT " + report} from events where id=${event}`,
+    sql`insert into tournament.history(event_id,actor,impersonator,action) select id,${user.userId},${user.impersonatorId ?? null},${"PRINT " + report} from events where id=${event}`,
   );
 }

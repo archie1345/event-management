@@ -18,16 +18,28 @@ export async function GET(
   const objectKey = keySegments.join("/");
 
   const teamId = keySegments[1];
+  const eventFile = keySegments[0] === "events";
+  const profileLogo = keySegments[0] === "profiles";
+  if (profileLogo && session.role !== "ADMIN" && session.userId !== teamId)
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (eventFile && session.role !== "ADMIN")
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   if (
-    keySegments[0] !== "contingents" ||
-    !teamId ||
-    (!allowed(session.role, "verify") &&
-      (session.role !== "KONTINGEN" || session.contingentId !== teamId))
+    !eventFile && !profileLogo &&
+    (keySegments[0] !== "contingents" ||
+      !teamId ||
+      (!allowed(session.role, "verify") &&
+        (session.role !== "KONTINGEN" || session.contingentId !== teamId)))
   ) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  const linked =
-    await db.execute(sql`select id from contingents c where id::text=${teamId}
+  const linked = profileLogo
+    ? await db.execute(sql`select null::uuid as event_id from contingent_profiles where owner_user_id::text=${teamId} and logo_key=${objectKey}`)
+    : eventFile
+    ? await db.execute(
+        sql`select id as event_id from events where id::text=${teamId} and ${objectKey} in (proposal_key,poster_key,logo_key)`,
+      )
+    : await db.execute(sql`select event_id from contingents c where id::text=${teamId}
     and (exists(select from athletes where contingent_id=c.id and ${objectKey} in(photo_key,identity_doc_key,belt_cert_key))
     or exists(select from invoices where contingent_id=c.id and payment_proof_key=${objectKey}))`);
   if (!linked.rowCount)
@@ -39,12 +51,15 @@ export async function GET(
     }
 
     const bytes = await s3Object.Body.transformToByteArray();
-    await db.execute(sql`insert into tournament.history(event_id,actor,action,after_value)
-      select event_id,${session.userId},'DOCUMENT ACCESS',to_jsonb(sha256(convert_to(${objectKey},'UTF8'))::text)
-      from contingents where id::text=${keySegments[1] ?? ""}`);
+    await db.execute(sql`insert into tournament.history(event_id,actor,impersonator,action,after_value)
+      values (${linked.rows[0].event_id},${session.userId},${session.impersonatorId ?? null},'DOCUMENT ACCESS',to_jsonb(sha256(convert_to(${objectKey},'UTF8'))::text))`);
     return new NextResponse(Buffer.from(bytes), {
       headers: {
         "Content-Type": s3Object.ContentType ?? "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
+        ...(profileLogo ? {
+          "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+        } : {}),
         "Cache-Control": "private, no-store",
       },
     });

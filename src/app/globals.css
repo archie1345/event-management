@@ -2,16 +2,87 @@
 @tailwind components;
 @tailwind utilities;
 
-@font-face {
-  font-family: "Inter:Regular";
-  src: url("https://static.figma.com/font/Inter_1") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
+:root {
+  /* 5 Core Color Tokens */
+  --color-canvas: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-ink: #111827;
+  --color-accent: #1e3a5f;
+  --color-border: #d8dee6;
+
+  /* 4-Size Typography Scale */
+  --text-xs: 0.75rem;   /* 12px — metadata, badges, labels, table headers */
+  --text-sm: 0.875rem;  /* 14px — body, controls, table cells */
+  --text-lg: 1.125rem;  /* 18px — section headings */
+  --text-xl: 1.5rem;    /* 24px — page titles & metric figures */
+
+  /* Strict Spacing Scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Crisp Corner Radii */
+  --radius-sm: 6px;
+  --radius-md: 8px;
 }
 
-@layer base {
-  body {
-    @apply bg-slate-50 text-slate-900 antialiased;
-  }
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.event-art {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-accent);
+  color: var(--color-surface);
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  container-type: inline-size;
+}
+
+.event-art > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.event-art > svg.lucide {
+  width: 32px;
+  height: 32px;
+  color: #e2e8f0;
+}
+
+.event-art strong {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.event-art span {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: var(--text-xs);
+  font-weight: 600;
 }

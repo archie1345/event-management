@@ -1,0 +1,49 @@
+.live {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.live .arena {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--text-lg);
+}
+
+.live .corner-blue {
+  background: #edf4ff;
+  color: #164dbb;
+  border: 1px solid #cde0ff;
+}
+
+.live .corner-red {
+  background: #fff1f1;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.live .certificate-card {
+  padding: var(--space-6);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  text-align: center;
+}
+
+@media print {
+  header,
+  .live nav,
+  .live form,
+  .live .controls,
+  .live details {
+    display: none !important;
+  }
+  .live article,
+  .live .certificate-card {
+    break-inside: avoid;
+    margin-bottom: var(--space-4);
+  }
+}
